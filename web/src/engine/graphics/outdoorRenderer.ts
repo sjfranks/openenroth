@@ -39,8 +39,13 @@ void main() {
 /** Floats per vertex: position, uv, shade. */
 const STRIDE = 6;
 
+/** Texture name of water, drawn with the `HDWTR*` animation frames instead. */
+const WATER_TEXTURE = 'wtrtyl';
+const WATER_FRAME_COUNT = 7;
+
 interface Batch {
-    texture: WebGLTexture;
+    /** One texture, or the animation frames of water. */
+    textures: WebGLTexture[];
     vao: WebGLVertexArrayObject;
     count: number;
 }
@@ -164,20 +169,27 @@ export class OutdoorRenderer {
         }
 
         const names = new Set([...groups.keys(), ...modelGroups.keys()]);
-        const textures = new Map<string, RgbaImage | null>();
-        await Promise.all([...names].map(async n => textures.set(n, await loadTexture(n).catch(() => null))));
+        const textures = new Map<string, (RgbaImage | null)[]>();
+        const loadFrames = async (name: string): Promise<(RgbaImage | null)[]> => {
+            const load = (n: string) => loadTexture(n).catch(() => null);
+            if (name !== WATER_TEXTURE)
+                return [await load(name)];
+            const frames = await Promise.all(Array.from({ length: WATER_FRAME_COUNT }, (_, i) => load(`hdwtr${String(i).padStart(3, '0')}`)));
+            return frames.every(f => f) ? frames : [await load(name)];
+        };
+        await Promise.all([...names].map(async n => textures.set(n, await loadFrames(n))));
 
         this.dispose();
         for (const [name, { data }] of groups)
-            this.addBatch(textures.get(name) ?? null, data);
+            this.addBatch(textures.get(name) ?? [null], data);
         for (const [name, data] of modelGroups) {
-            const image = textures.get(name) ?? null;
-            const w = image?.width ?? 128, h = image?.height ?? 128;
+            const images = textures.get(name) ?? [null];
+            const w = images[0]?.width ?? 128, h = images[0]?.height ?? 128;
             for (let i = 0; i < data.length; i += STRIDE) {
                 data[i + 3] /= w;
                 data[i + 4] /= h;
             }
-            this.addBatch(image, data);
+            this.addBatch(images, data);
         }
     }
 
@@ -228,8 +240,10 @@ export class OutdoorRenderer {
         if (this._sky)
             this.drawSky(camera, timeMs);
 
+        // Seven evenly spaced frames a second, as in `waterAnimationFrame`.
+        const waterFrame = Math.floor((timeMs / 1000 % 1) * WATER_FRAME_COUNT);
         for (const batch of this._batches) {
-            gl.bindTexture(gl.TEXTURE_2D, batch.texture);
+            gl.bindTexture(gl.TEXTURE_2D, batch.textures.length > 1 ? batch.textures[waterFrame] : batch.textures[0]);
             gl.bindVertexArray(batch.vao);
             gl.drawArrays(gl.TRIANGLES, 0, batch.count);
         }
@@ -303,13 +317,14 @@ export class OutdoorRenderer {
         const gl = this._gl;
         for (const batch of this._batches) {
             gl.deleteVertexArray(batch.vao);
-            if (batch.texture !== this._fallback)
-                gl.deleteTexture(batch.texture);
+            for (const texture of batch.textures)
+                if (texture !== this._fallback)
+                    gl.deleteTexture(texture);
         }
         this._batches = [];
     }
 
-    private addBatch(image: RgbaImage | null, data: number[]): void {
+    private addBatch(images: (RgbaImage | null)[], data: number[]): void {
         if (data.length === 0)
             return;
         const gl = this._gl;
@@ -320,7 +335,7 @@ export class OutdoorRenderer {
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
         this.bindAttributes();
         gl.bindVertexArray(null);
-        this._batches.push({ texture: image ? this.upload(image) : this._fallback, vao, count: data.length / STRIDE });
+        this._batches.push({ textures: images.map(image => image ? this.upload(image) : this._fallback), vao, count: data.length / STRIDE });
     }
 
     private bindAttributes(): void {
