@@ -90,7 +90,12 @@ export class OutdoorRenderer {
     private _billboardBuffer: WebGLBuffer | null = null;
     private readonly _fallback: WebGLTexture;
 
-    constructor(width: number, height: number) {
+    /**
+     * @param width                     Viewport width.
+     * @param height                    Viewport height.
+     * @param fovX                      Horizontal field of view, in radians.
+     */
+    constructor(width: number, height: number, private readonly _fovX: number) {
         this.canvas = document.createElement('canvas');
         this.canvas.width = width;
         this.canvas.height = height;
@@ -214,7 +219,8 @@ export class OutdoorRenderer {
             Math.sin(camera.yaw) * Math.cos(camera.pitch),
             Math.sin(camera.pitch),
         ];
-        const proj = perspective(Math.PI / 3, this.canvas.width / this.canvas.height, 16, 40000);
+        const aspect = this.canvas.width / this.canvas.height;
+        const proj = perspective(2 * Math.atan(Math.tan(this._fovX / 2) / aspect), aspect, 16, 40000);
         gl.uniformMatrix4fv(this._uViewProj, false, multiply(proj, lookDir([camera.x, camera.y, camera.z], dir)));
         gl.uniform3f(this._uFogColor, skyColor[0], skyColor[1], skyColor[2]);
         gl.uniform2f(this._uFog, 16000, 38000);

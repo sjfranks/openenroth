@@ -11,9 +11,11 @@ import { ResourceManager } from '../engine/resourceManager.js';
 import { TileTable } from '../engine/tileTable.js';
 import { InputAction } from '../io/inputAction.js';
 import { EventType, InputEvent } from '../platform/inputEvents.js';
+import { GameFrame, VIEWPORT } from './gameFrame.js';
 import { Screen } from './screen.js';
 
 const SKY_COLOR: [number, number, number] = [0.55, 0.7, 0.9];
+const ODM_FOV_X = 75 * Math.PI / 180;
 
 /** Party start position, yaw in units of 2048 per turn. */
 export interface PartyStart {
@@ -35,6 +37,7 @@ export class OutdoorScreen implements Screen {
         private readonly _gl: OutdoorRenderer,
         private readonly _world: OutdoorCollisions,
         private readonly _party: Party,
+        private readonly _frame: GameFrame | null,
         private readonly _font: TextRenderer | null,
         private readonly _decorations: Decorations | null,
         private readonly _onEscape: () => void,
@@ -51,7 +54,7 @@ export class OutdoorScreen implements Screen {
                         onEscape: () => void): Promise<OutdoorScreen> {
         const data = await resources.gamesData(mapName);
         const location = parseOdm(data, tiles, mapName);
-        const gl = new OutdoorRenderer(640, 480);
+        const gl = new OutdoorRenderer(VIEWPORT.w, VIEWPORT.h, ODM_FOV_X);
         await gl.load(location, tiles, async name => resources.bitmaps.exists(name) ? resources.bitmap(name) : null);
         let decorations: Decorations | null = null;
         if (resources.sprites && resources.events.exists('ddeclist.bin') && resources.events.exists('dsft.bin')) {
@@ -72,8 +75,9 @@ export class OutdoorScreen implements Screen {
         const skyName = location.skyTexture || 'plansky3';
         if (resources.bitmaps.exists(skyName))
             gl.setSky(await resources.bitmap(skyName));
-        const font = resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
-        return new OutdoorScreen(mapName, gl, world, party, font, decorations, onEscape);
+        const frame = await GameFrame.create(resources, mapName);
+        const font = !frame && resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
+        return new OutdoorScreen(mapName, gl, world, party, frame, font, decorations, onEscape);
     }
 
     update(renderer: Renderer): void {
@@ -85,7 +89,14 @@ export class OutdoorScreen implements Screen {
         const p = this._party;
         const billboards = this._decorations?.billboards(p.x, p.y, now / 1000 * TICKS_PER_REALTIME_SECOND, 16000) ?? [];
         this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR, billboards, now);
-        renderer.ctx.drawImage(this._gl.canvas, 0, 0, 640, 480);
+        const yaw = Math.round(p.yaw / (2 * Math.PI) * 2048) & 2047;
+        if (this._frame) {
+            renderer.ctx.drawImage(this._gl.canvas, VIEWPORT.x, VIEWPORT.y);
+            this._frame.draw(renderer, p.x, p.y, yaw, '');
+        } else {
+            renderer.clear();
+            renderer.ctx.drawImage(this._gl.canvas, VIEWPORT.x, VIEWPORT.y);
+        }
 
         if (this._font) {
             const text = `${this.mapName}  x ${Math.round(p.x)}  y ${Math.round(p.y)}  z ${Math.round(p.z)}${p.alwaysRun ? '  run' : ''}`;

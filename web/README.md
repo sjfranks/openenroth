@@ -11,12 +11,13 @@ files of the player's own copy of Might and Magic VII. Nothing from the game shi
 * `Engine/Resources/ResourceManager`: icons, bitmaps, sprites, palettes, fonts and event data.
 * `Library/Snd`: the SND reader, and UI sounds from `dsounds.bin` played through Web Audio.
 * `GUI/UI/UIMainMenu` and `GUI/UI/UICredits`: the main menu and the credits.
-* Outdoor maps: the `.odm` loader, the tile table, terrain heights and a WebGL2 renderer for terrain and models.
-  New Game drops the party into `out01.odm`, and the map picker in the toolbar switches between maps.
+* Outdoor maps: the `.odm` loader, the tile table, terrain heights, collisions with models and decorations, and a
+  WebGL2 renderer for the sky, terrain, models and decoration sprites. New Game drops the party where vanilla does
+  in `out01.odm`, and the map picker in the toolbar switches between maps.
+* The game frame around the 3D view, with the status bar, the minimap and the compass.
 
-Party creation, save loading, indoor maps, actors, decorations, collisions with models, tile transitions and the
-rest of the engine are not ported yet. The party walks through buildings. The asset viewer, behind the Assets button,
-shows any image entry of the picked LODs.
+Party creation, the party portraits, save loading, indoor maps, actors, seasonal tile changes and the rest of the
+engine are not ported yet. The asset viewer, behind the Assets button, shows any image entry of the picked LODs.
 
 ## Touch controls
 
