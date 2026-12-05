@@ -9,10 +9,14 @@ files of the player's own copy of Might and Magic VII. Nothing from the game shi
 * `Library/LodFormats`: compressed data, compressed pseudo images, images, palettes, sprites and fonts.
 * `Library/Image/Pcx`: the 8-bit and 24-bit PCX decoder.
 * `Engine/Resources/ResourceManager`: icons, bitmaps, sprites, palettes, fonts and event data.
-* `GUI/UI/UIMainMenu`: the main menu.
+* `Library/Snd`: the SND reader, and UI sounds from `dsounds.bin` played through Web Audio.
+* `GUI/UI/UIMainMenu` and `GUI/UI/UICredits`: the main menu and the credits.
+* Outdoor maps: the `.odm` loader, the tile table, terrain heights and a WebGL2 renderer for terrain and models.
+  New Game drops the party into `out01.odm`, and the map picker in the toolbar switches between maps.
 
-Party creation, save loading, the world renderer and the rest of the engine are not ported yet. The asset viewer,
-behind the Assets button, shows any image entry of the picked LODs.
+Party creation, save loading, indoor maps, actors, decorations, collisions with models, tile transitions and the
+rest of the engine are not ported yet. The party walks through buildings. The asset viewer, behind the Assets button,
+shows any image entry of the picked LODs.
 
 ## Touch controls
 
@@ -39,4 +43,4 @@ $ npm test
 ```
 
 On the phone, open the page and pick the game folder, the one that holds `data/`. Browsers that can't pick folders
-can pick `icons.lod`, `bitmaps.lod`, `events.lod` and `sprites.lod` instead.
+can pick `icons.lod`, `bitmaps.lod`, `events.lod`, `sprites.lod`, `games.lod` and `audio.snd` instead.

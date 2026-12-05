@@ -22,8 +22,10 @@ export class DataFileSystem {
             const path = paths[i];
             if (path.startsWith(prefix))
                 this._files.set(path.slice(prefix.length), file);
-            if (!path.includes('/')) // Files picked one by one, without a folder, are looked up under data/ too.
+            if (!path.includes('/')) { // Files picked one by one, without a folder, are looked up under data/ and sounds/ too.
                 this._files.set(`data/${path}`, file);
+                this._files.set(`sounds/${path}`, file);
+            }
         });
     }
 

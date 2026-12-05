@@ -144,3 +144,44 @@ export function makeOdm(tilesets: number[], height: (x: number, y: number) => nu
     parts.push(u32(0), u32(0), new Uint8Array(128 * 128 * 4), u32(0)); // Decorations, pid list, decoration map, spawns.
     return concat(...parts);
 }
+
+/** Builds an SND file with uncompressed entries, and with zlib-compressed ones for names ending in `.z`. */
+export function makeSnd(entries: [string, Uint8Array][]): Uint8Array {
+    const datas = entries.map(([name, data]) => name.endsWith('.z') ? deflateSync(data) : data);
+    let offset = 4 + entries.length * 52;
+    const table: number[] = [...u32(entries.length)];
+    entries.forEach(([name, data], i) => {
+        table.push(...fixed(name, 40), ...u32(offset), ...u32(datas[i].length), ...u32(name.endsWith('.z') ? data.length : 0));
+        offset += datas[i].length;
+    });
+    return concat(table, ...datas);
+}
+
+/** Builds a `dsounds.bin` in MM7 layout. */
+export function makeSoundList(sounds: [number, string][]): Uint8Array {
+    const parts: ArrayLike<number>[] = [u32(sounds.length)];
+    for (const [id, name] of sounds)
+        parts.push(fixed(name, 32), u32(id), new Uint8Array(120 - 36));
+    return concat(...parts);
+}
+
+/** Builds an MM6 font where every glyph in `[32, 255]` is a solid block with a shadow column. */
+export function makeBlockFont(height: number, width: number): Uint8Array {
+    const header = [32, 255, 8, 0, 0, height, 0, 0, ...new Array<number>(24).fill(0)];
+    const metrics: number[] = [];
+    const offsets: number[] = [];
+    let offset = 0;
+    for (let c = 0; c < 256; c++) {
+        const inRange = c >= 32;
+        metrics.push(...u32(inRange ? 1 : 0), ...u32(inRange ? width : 0), ...u32(inRange ? 1 : 0));
+        offsets.push(...u32(inRange ? offset : 0));
+        if (inRange)
+            offset += width * height;
+    }
+    const pixels = new Uint8Array(offset);
+    for (let c = 32; c < 256; c++)
+        for (let y = 0; y < height; y++)
+            for (let x = 0; x < width; x++)
+                pixels[(c - 32) * width * height + y * width + x] = c === 32 ? 0 : x === width - 1 ? 1 : 255;
+    return concat(header, metrics, offsets, pixels);
+}

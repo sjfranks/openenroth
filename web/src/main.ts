@@ -3,9 +3,13 @@ import { Renderer } from './engine/renderer.js';
 import { ResourceManager } from './engine/resourceManager.js';
 import { AssetBrowser } from './gui/assetBrowser.js';
 import { ImageScreen } from './gui/imageScreen.js';
+import { CreditsScreen } from './gui/creditsScreen.js';
 import { MainMenu } from './gui/mainMenu.js';
 import { OutdoorScreen } from './gui/outdoorScreen.js';
 import { TileTable } from './engine/tileTable.js';
+import { SoundId, SoundList } from './engine/soundList.js';
+import { SndReader } from './library/snd/sndReader.js';
+import { AudioPlayer } from './media/audioPlayer.js';
 import { Screen } from './gui/screen.js';
 import { DEFAULT_KEY_BINDINGS } from './io/inputAction.js';
 import { EventType, InputEvent, MouseButton } from './platform/inputEvents.js';
@@ -89,7 +93,20 @@ async function start(files: FileList | null): Promise<void> {
         return;
     pickerStatus.textContent = 'Reading game data…';
     try {
-        const resources = await ResourceManager.open(new DataFileSystem(files));
+        const fs = new DataFileSystem(files);
+        const resources = await ResourceManager.open(fs);
+        let audio: AudioPlayer | null = null;
+        if (fs.exists('sounds/audio.snd') && resources.events.exists('dsounds.bin')) {
+            try {
+                audio = new AudioPlayer(new SndReader(await fs.read('sounds/audio.snd')), SoundList.parse(await resources.eventsData('dsounds.bin')));
+            } catch (e) {
+                console.warn(`Sounds are off: ${(e as Error).message}`);
+            }
+        }
+        const clicked = (action: () => void) => (): void => {
+            audio?.playUISound(SoundId.StartMainChoice02);
+            action();
+        };
         const browser = new AssetBrowser(resources, image => {
             browser.hide();
             screen = new ImageScreen(image, () => {
@@ -103,6 +120,7 @@ async function start(files: FileList | null): Promise<void> {
         app.append(browser.element);
 
         const notPorted = (what: string) => (): void => {
+            audio?.playUISound(SoundId.Error);
             menu.status = `${what} is not ported to the web yet.`;
         };
         const tiles = TileTable.parse(await resources.eventsData('dtile.bin'));
@@ -130,9 +148,17 @@ async function start(files: FileList | null): Promise<void> {
         mapSelect.classList.toggle('hidden', maps.length === 0);
 
         const menu: MainMenu = await MainMenu.create(resources, {
-            newGame: maps.length === 0 ? notPorted('games.lod is missing, so the outdoor maps') : () => void enterMap(maps.includes('out01.odm') ? 'out01.odm' : maps[0]),
+            newGame: maps.length === 0 ? notPorted('games.lod is missing, so the outdoor maps') : clicked(() => void enterMap(maps.includes('out01.odm') ? 'out01.odm' : maps[0])),
             loadGame: notPorted('Loading games'),
-            credits: notPorted('Credits'),
+            credits: clicked(() => {
+                CreditsScreen.create(resources, () => {
+                    screen = menu;
+                }).then(credits => {
+                    screen = credits;
+                }).catch(e => {
+                    menu.status = `Cannot show the credits: ${(e as Error).message}`;
+                });
+            }),
             exit: () => {
                 screen = null;
                 renderer.clear();
