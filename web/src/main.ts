@@ -7,6 +7,8 @@ import { CreditsScreen } from './gui/creditsScreen.js';
 import { MainMenu } from './gui/mainMenu.js';
 import { NEW_GAME_START, OutdoorScreen, PartyStart } from './gui/outdoorScreen.js';
 import { TileTable } from './engine/tileTable.js';
+import { MapTable } from './engine/mapTable.js';
+import { Localization } from './engine/localization.js';
 import { SoundId, SoundList } from './engine/soundList.js';
 import { SndReader } from './library/snd/sndReader.js';
 import { AudioPlayer } from './media/audioPlayer.js';
@@ -127,13 +129,23 @@ async function start(files: FileList | null): Promise<void> {
         const maps = resources.outdoorMaps();
         const mapSelect = document.getElementById('map-select') as HTMLSelectElement;
         mapSelect.replaceChildren(...maps.map(m => new Option(m, m)));
+        const mapTable = resources.events.exists('mapstats.txt') ? MapTable.parse(await resources.eventsText('mapstats.txt')) : null;
+        const localization = resources.events.exists('global.txt') ? Localization.parse(await resources.eventsText('global.txt')) : null;
         let outdoor: OutdoorScreen | null = null;
         const enterMap = async (name: string, start: PartyStart | null = null): Promise<void> => {
             menu.status = `Loading ${name}…`;
             try {
-                const next = await OutdoorScreen.create(resources, tiles, name, start, () => {
-                    screen = menu;
-                    menu.status = '';
+                const next = await OutdoorScreen.create({
+                    resources, tiles, mapName: name, start, maps: mapTable, localization,
+                    onEscape: () => {
+                        screen = menu;
+                        menu.status = '';
+                    },
+                    onTravel: (fileName, startPoint) => {
+                        if (maps.includes(fileName))
+                            void enterMap(fileName, startPoint);
+                    },
+                    onClick: () => audio?.playUISound(SoundId.StartMainChoice02),
                 });
                 outdoor?.dispose();
                 outdoor = next;

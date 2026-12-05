@@ -15,6 +15,8 @@ files of the player's own copy of Might and Magic VII. Nothing from the game shi
   WebGL2 renderer for the sky, terrain, models and decoration sprites. New Game drops the party where vanilla does
   in `out01.odm`, and the map picker in the toolbar switches between maps.
 * The game frame around the 3D view, with the status bar, the minimap and the compass.
+* Travel at map edges: `getTravelDestination`, the travel panel and the arrival start points. Map names come from
+  `mapstats.txt` and the panel's text from `global.txt`. Travel time is not spent yet, as there is no party.
 
 Party creation, the party portraits, save loading, indoor maps, actors, seasonal tile changes and the rest of the
 engine are not ported yet. The asset viewer, behind the Assets button, shows any image entry of the picked LODs.

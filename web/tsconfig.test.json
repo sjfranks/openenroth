@@ -7,5 +7,5 @@
     "noEmit": false,
     "types": ["node"]
   },
-  "include": ["src/utility", "src/library", "src/io", "src/engine/outdoor", "src/engine/tileTable.ts", "src/engine/party.ts", "src/engine/soundList.ts", "src/engine/decorationTable.ts", "src/engine/spriteFrameTable.ts", "src/platform/inputEvents.ts", "src/platform/touchInput.ts", "src/platform/layout.ts", "test"]
+  "include": ["src/utility", "src/library", "src/io", "src/engine/outdoor", "src/engine/tileTable.ts", "src/engine/party.ts", "src/engine/soundList.ts", "src/engine/decorationTable.ts", "src/engine/spriteFrameTable.ts", "src/engine/mapTable.ts", "src/engine/localization.ts", "src/platform/inputEvents.ts", "src/platform/touchInput.ts", "src/platform/layout.ts", "test"]
 }

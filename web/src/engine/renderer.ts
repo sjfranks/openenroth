@@ -78,6 +78,81 @@ export class TextRenderer {
         return width;
     }
 
+    /**
+     * Port of `GUIFont::WrapText` for text without tabs, color tags and carriage returns.
+     *
+     * @param text                      Text to wrap.
+     * @param width                     Width to fit the lines into.
+     * @return                          Lines of the wrapped text.
+     */
+    wrap(text: string, width: number): string[] {
+        const metrics = (c: string) => this._font.metrics[encode(c)[0]];
+        let lineWidth = 0;
+        let newlinePos = -1;
+        let lastCopyPos = 0;
+        let out = '';
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (c === '\n') {
+                lineWidth = 0;
+                newlinePos = -1;
+                out += text.slice(lastCopyPos, i) + '\n';
+                lastCopyPos = i + 1;
+            } else if (c === ' ') {
+                lineWidth += metrics(c).width;
+                newlinePos = i;
+            } else {
+                const m = metrics(c);
+                if (lineWidth + m.width + m.leftSpacing + m.rightSpacing < width) {
+                    if (i > newlinePos)
+                        lineWidth += m.leftSpacing;
+                    lineWidth += m.width;
+                    if (i < text.length - 1)
+                        lineWidth += m.rightSpacing;
+                } else {
+                    lineWidth = 0;
+                    if (newlinePos >= 0) {
+                        out += text.slice(lastCopyPos, newlinePos) + '\n';
+                        i = newlinePos;
+                        lastCopyPos = i + 1;
+                    } else {
+                        out += text.slice(lastCopyPos, i) + '\n';
+                        lastCopyPos = i;
+                        i--;
+                    }
+                    newlinePos = -1;
+                }
+            }
+        }
+        out += text.slice(lastCopyPos);
+        return out.split('\n');
+    }
+
+    /**
+     * Port of `GUIWindow::DrawTitleText`, draws wrapped text centered in a box.
+     *
+     * @param renderer                  Renderer to draw with.
+     * @param text                      Text to draw.
+     * @param x                         Left of the box.
+     * @param y                         Top of the text.
+     * @param width                     Width of the box.
+     * @param lineSpacing               How much the lines overlap.
+     * @param color                     Text color.
+     */
+    drawTitle(renderer: Renderer, text: string, x: number, y: number, width: number, lineSpacing: number, color: [number, number, number]): void {
+        for (const line of this.wrap(text, width)) {
+            this.draw(renderer, line, x + Math.max(0, Math.trunc((width - this.lineWidth(line)) / 2)), y, color);
+            y += this.height - lineSpacing;
+        }
+    }
+
+    /** Port of `GUIFont::CalcTextHeight`. */
+    textHeight(text: string, width: number): number {
+        if (!text)
+            return 0;
+        return this.height - 6 + (this.wrap(text, width).length - 1) * (this.height - 3);
+    }
+
     draw(renderer: Renderer, text: string, x: number, y: number, color: [number, number, number], shadow: [number, number, number] = [0, 0, 0]): void {
         const key = `${color.join()}|${shadow.join()}|${text}`;
         let canvas = this._cache.get(key);

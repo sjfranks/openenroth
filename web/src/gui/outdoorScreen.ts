@@ -10,18 +10,35 @@ import { Renderer, TextRenderer } from '../engine/renderer.js';
 import { ResourceManager } from '../engine/resourceManager.js';
 import { TileTable } from '../engine/tileTable.js';
 import { InputAction } from '../io/inputAction.js';
-import { EventType, InputEvent } from '../platform/inputEvents.js';
+import { Localization } from '../engine/localization.js';
+import { MapId, MapTable } from '../engine/mapTable.js';
+import { MAX_PARTY_AXIS_DISTANCE, MapStartPoint, startPointPlacement, travelDestination, TravelDestination } from '../engine/outdoor/travel.js';
+import { EventType, InputEvent, MouseButton } from '../platform/inputEvents.js';
 import { GameFrame, VIEWPORT } from './gameFrame.js';
-import { Screen } from './screen.js';
+import { Button, Screen } from './screen.js';
+import { TravelPanel } from './travelPanel.js';
 
 const SKY_COLOR: [number, number, number] = [0.55, 0.7, 0.9];
 const ODM_FOV_X = 75 * Math.PI / 180;
 
-/** Party start position, yaw in units of 2048 per turn. */
-export interface PartyStart {
-    x: number;
-    y: number;
-    yaw: number;
+/** Party start position, yaw in units of 2048 per turn, or a start point decoration of the map. */
+export type PartyStart = { x: number; y: number; yaw: number } | MapStartPoint;
+
+export interface OutdoorScreenOptions {
+    resources: ResourceManager;
+    tiles: TileTable;
+    /** Name of the `.odm` in games.lod. */
+    mapName: string;
+    /** Where the party starts, the center of the map if `null` or if the start point is missing. */
+    start: PartyStart | null;
+    /** Map table, without it walking off the map is never possible. */
+    maps: MapTable | null;
+    localization: Localization | null;
+    onEscape: () => void;
+    /** Called when the party walks off the map and the player chooses to travel. */
+    onTravel: (fileName: string, startPoint: MapStartPoint) => void;
+    /** Called when a button of the screen is clicked. */
+    onClick: () => void;
 }
 
 /** Where `saveNewGame` puts the party on Emerald Island. */
@@ -31,8 +48,12 @@ export const NEW_GAME_START: PartyStart = { x: 12552, y: 800, yaw: 512 };
 export class OutdoorScreen implements Screen {
     private readonly _held = new Set<InputAction>();
     private _lastTime = performance.now();
+    private _travel: TravelPanel | null = null;
+    private _travelOpening = false;
+    private _pressed: Button | null = null;
 
     private constructor(
+        private readonly _options: OutdoorScreenOptions,
         readonly mapName: string,
         private readonly _gl: OutdoorRenderer,
         private readonly _world: OutdoorCollisions,
@@ -40,18 +61,11 @@ export class OutdoorScreen implements Screen {
         private readonly _frame: GameFrame | null,
         private readonly _font: TextRenderer | null,
         private readonly _decorations: Decorations | null,
-        private readonly _onEscape: () => void,
+        private readonly _mapId: MapId,
     ) {}
 
-    /**
-     * @param resources                 Game data.
-     * @param tiles                     Tile table.
-     * @param mapName                   Name of the `.odm` in games.lod.
-     * @param start                     Where the party starts, the center of the map if omitted.
-     * @param onEscape                  Called when the player presses escape.
-     */
-    static async create(resources: ResourceManager, tiles: TileTable, mapName: string, start: PartyStart | null,
-                        onEscape: () => void): Promise<OutdoorScreen> {
+    static async create(options: OutdoorScreenOptions): Promise<OutdoorScreen> {
+        const { resources, tiles, mapName } = options;
         const data = await resources.gamesData(mapName);
         const location = parseOdm(data, tiles, mapName);
         const gl = new OutdoorRenderer(VIEWPORT.w, VIEWPORT.h, ODM_FOV_X);
@@ -68,6 +82,7 @@ export class OutdoorScreen implements Screen {
             x: p.decoration.position[0], y: p.decoration.position[1], z: p.decoration.position[2], radius: p.radius, height: p.height,
         }));
         const world = new OutdoorCollisions(location, new OutdoorTerrain(location.heightMap), cylinders);
+        const start = typeof options.start === 'string' ? startPointPlacement(location.decorations, options.start) : options.start;
         const party = new Party();
         party.placeAt(start?.x ?? 0, start?.y ?? 0, world);
         if (start)
@@ -77,14 +92,18 @@ export class OutdoorScreen implements Screen {
             gl.setSky(await resources.bitmap(skyName));
         const frame = await GameFrame.create(resources, mapName);
         const font = !frame && resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
-        return new OutdoorScreen(mapName, gl, world, party, frame, font, decorations, onEscape);
+        const mapId = options.maps?.mapId(mapName) ?? MapId.INVALID;
+        return new OutdoorScreen(options, mapName, gl, world, party, frame, font, decorations, mapId);
     }
 
-    update(renderer: Renderer): void {
+    update(renderer: Renderer, mouse: { x: number; y: number }): void {
         const now = performance.now();
         const dt = Math.min(0.1, (now - this._lastTime) / 1000);
         this._lastTime = now;
-        this._party.update(this._held, dt, this._world);
+        if (!this._travel && !this._travelOpening) {
+            this._party.update(this._held, dt, this._world);
+            this.checkBounds();
+        }
 
         const p = this._party;
         const billboards = this._decorations?.billboards(p.x, p.y, now / 1000 * TICKS_PER_REALTIME_SECOND, 16000) ?? [];
@@ -92,7 +111,8 @@ export class OutdoorScreen implements Screen {
         const yaw = Math.round(p.yaw / (2 * Math.PI) * 2048) & 2047;
         if (this._frame) {
             renderer.ctx.drawImage(this._gl.canvas, VIEWPORT.x, VIEWPORT.y);
-            this._frame.draw(renderer, p.x, p.y, yaw, '');
+            this._frame.draw(renderer, p.x, p.y, yaw, this._travel?.hint(mouse.x, mouse.y) ?? '');
+            this._travel?.draw(renderer);
         } else {
             renderer.clear();
             renderer.ctx.drawImage(this._gl.canvas, VIEWPORT.x, VIEWPORT.y);
@@ -105,17 +125,80 @@ export class OutdoorScreen implements Screen {
         }
     }
 
+    /** Port of the bounds check in `ODM_UpdateUserInputAndOther`. */
+    private checkBounds(): void {
+        const p = this._party;
+        if (Math.abs(p.x) <= MAX_PARTY_AXIS_DISTANCE && Math.abs(p.y) <= MAX_PARTY_AXIS_DISTANCE)
+            return;
+        const destination = travelDestination(this._mapId, p.x, p.y);
+        const info = destination && this._options.maps?.info(destination.map);
+        if (!destination || !info || p.z > this._world.floorLevel(p.x, p.y, p.z) + 1) {
+            this.clampParty();
+            return;
+        }
+        this._held.clear();
+        this._travelOpening = true;
+        void this.openTravel(destination, info.fileName, info.name);
+    }
+
+    private async openTravel(destination: TravelDestination, fileName: string, destinationName: string): Promise<void> {
+        const { resources, localization, maps } = this._options;
+        const travel = () => this._options.onTravel(fileName, destination.startPoint);
+        const panel = localization ? await TravelPanel.create(resources, localization, maps?.info(this._mapId)?.name ?? '', destinationName,
+            destination.days, () => {
+                this._options.onClick();
+                travel();
+            }, () => this.cancelTravel()) : null;
+        this._travelOpening = false;
+        if (panel)
+            this._travel = panel;
+        else
+            travel();
+    }
+
+    private cancelTravel(): void {
+        this._options.onClick();
+        this._travel = null;
+        this.clampParty();
+    }
+
+    private clampParty(): void {
+        const p = this._party;
+        p.x = Math.min(MAX_PARTY_AXIS_DISTANCE, Math.max(-MAX_PARTY_AXIS_DISTANCE, p.x));
+        p.y = Math.min(MAX_PARTY_AXIS_DISTANCE, Math.max(-MAX_PARTY_AXIS_DISTANCE, p.y));
+    }
+
     handleEvent(event: InputEvent): void {
+        if (this._travel) {
+            this.handleTravelEvent(this._travel, event);
+            return;
+        }
         if (event.type === EventType.ACTION_PRESS) {
             this._held.add(event.action);
             if (event.action === InputAction.ESCAPE)
-                this._onEscape();
+                this._options.onEscape();
             else if (event.action === InputAction.TOGGLE_ALWAYS_RUN)
                 this._party.alwaysRun = !this._party.alwaysRun;
             else if (event.action === InputAction.CENTER_VIEW)
                 this._party.centerView();
         } else if (event.type === EventType.ACTION_RELEASE) {
             this._held.delete(event.action);
+        }
+    }
+
+    private handleTravelEvent(panel: TravelPanel, event: InputEvent): void {
+        if (event.type === EventType.ACTION_PRESS) {
+            if (event.action === InputAction.ESCAPE)
+                this.cancelTravel();
+            else if (event.action === InputAction.INTERACT)
+                panel.buttons[1].button.onClick();
+        } else if (event.type === EventType.MOUSE_BUTTON_PRESS && event.button === MouseButton.LEFT) {
+            this._pressed = panel.buttons.find(b => b.button.contains(event.x, event.y))?.button ?? null;
+        } else if (event.type === EventType.MOUSE_BUTTON_RELEASE && event.button === MouseButton.LEFT) {
+            const pressed = this._pressed;
+            this._pressed = null;
+            if (pressed?.contains(event.x, event.y))
+                pressed.onClick();
         }
     }
 
