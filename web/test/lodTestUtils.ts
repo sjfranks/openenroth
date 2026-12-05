@@ -83,3 +83,64 @@ export function makePcx(width: number, height: number, gray: (x: number, y: numb
     }
     return concat(header, body);
 }
+
+/** Builds a `dtile.bin` with the given tiles. */
+export function makeTileTable(tiles: { name: string; tileset: number; variant: number }[]): Uint8Array {
+    const parts: number[][] = [u32(tiles.length)];
+    for (const t of tiles)
+        parts.push([...fixed(t.name, 16), ...u16(0), ...u16(0), ...u16(t.tileset), ...u16(t.variant), ...u16(0)]);
+    return concat(...parts);
+}
+
+export interface TestOdmModel {
+    vertices: [number, number, number][];
+    faces: { vertexIds: number[]; texture: string; attributes?: number }[];
+}
+
+/** Builds an MM7 `.odm` with the given tilesets, height and tile maps, and models. */
+export function makeOdm(tilesets: number[], height: (x: number, y: number) => number, tile: (x: number, y: number) => number, models: TestOdmModel[]): Uint8Array {
+    const parts: ArrayLike<number>[] = [];
+    parts.push(fixed('blank', 32), fixed('default.odm', 32), fixed('MM6 Outdoor v7.00', 32), fixed('sky', 32), fixed('', 32));
+    for (const t of tilesets)
+        parts.push([...u16(t), ...u16(0)]);
+    const grid = (f: (x: number, y: number) => number): Uint8Array => {
+        const result = new Uint8Array(128 * 128);
+        for (let y = 0; y < 128; y++)
+            for (let x = 0; x < 128; x++)
+                result[y * 128 + x] = f(x, y);
+        return result;
+    };
+    parts.push(grid(height), grid(tile), new Uint8Array(128 * 128), u32(0));
+    parts.push(new Uint8Array(128 * 128 * 2 * 4 + 128 * 128 * 2 * 2));
+    parts.push(u32(models.length));
+    for (const m of models) {
+        const header = new Uint8Array(188);
+        const view = new DataView(header.buffer);
+        header.set(fixed('model', 32));
+        view.setUint32(68, m.vertices.length, true);
+        view.setUint32(76, m.faces.length, true);
+        parts.push(header);
+    }
+    for (const m of models) {
+        for (const v of m.vertices)
+            parts.push([...u32(v[0]), ...u32(v[1]), ...u32(v[2])]);
+        for (const f of m.faces) {
+            const face = new Uint8Array(308);
+            const view = new DataView(face.buffer);
+            view.setInt32(8, 65536, true); // Normal points up.
+            view.setUint32(28, f.attributes ?? 0, true);
+            f.vertexIds.forEach((id, i) => {
+                view.setInt16(32 + i * 2, id, true);
+                view.setInt16(72 + i * 2, i & 1 ? 128 : 0, true);
+                view.setInt16(112 + i * 2, i & 2 ? 128 : 0, true);
+            });
+            face[302] = f.vertexIds.length;
+            parts.push(face);
+        }
+        parts.push(new Uint8Array(m.faces.length * 2));
+        for (const f of m.faces)
+            parts.push(fixed(f.texture, 10));
+    }
+    parts.push(u32(0), u32(0), new Uint8Array(128 * 128 * 4), u32(0)); // Decorations, pid list, decoration map, spawns.
+    return concat(...parts);
+}

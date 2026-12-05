@@ -50,7 +50,7 @@ html, body {
     bottom: calc(var(--sab) + 4px);
 }
 
-button {
+button, select {
     font: inherit;
     color: inherit;
     background: rgba(40, 30, 15, 0.75);

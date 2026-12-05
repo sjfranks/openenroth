@@ -1,0 +1,253 @@
+import { RgbaImage } from '../../library/image/image.js';
+import { FACE_IS_INVISIBLE, FACE_IS_PORTAL, OdmLocation } from '../outdoor/odm.js';
+import { gridToWorld } from '../outdoor/outdoorTerrain.js';
+import { TileTable } from '../tileTable.js';
+import { lookDir, multiply, perspective } from './math.js';
+
+const VERTEX_SHADER = `#version 300 es
+in vec3 aPos;
+in vec2 aUv;
+in float aShade;
+uniform mat4 uViewProj;
+out vec2 vUv;
+out float vShade;
+out float vDepth;
+void main() {
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+    vUv = aUv;
+    vShade = aShade;
+    vDepth = gl_Position.w;
+}`;
+
+const FRAGMENT_SHADER = `#version 300 es
+precision mediump float;
+in vec2 vUv;
+in float vShade;
+in float vDepth;
+uniform sampler2D uTex;
+uniform vec3 uFogColor;
+uniform vec2 uFog;
+out vec4 outColor;
+void main() {
+    vec4 c = texture(uTex, vUv);
+    if (c.a < 0.5)
+        discard;
+    float fog = clamp((vDepth - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+    outColor = vec4(mix(c.rgb * vShade, uFogColor, fog), 1.0);
+}`;
+
+/** Floats per vertex: position, uv, shade. */
+const STRIDE = 6;
+
+interface Batch {
+    texture: WebGLTexture;
+    vao: WebGLVertexArrayObject;
+    count: number;
+}
+
+export interface Camera {
+    x: number;
+    y: number;
+    z: number;
+    /** Radians, 0 looks east, counterclockwise. */
+    yaw: number;
+    /** Radians, positive looks up. */
+    pitch: number;
+}
+
+export type TextureLoader = (name: string) => Promise<RgbaImage | null>;
+
+/** Light comes from the south-east and above, faces turned away get darker. */
+function shadeFor(nx: number, ny: number, nz: number): number {
+    const lx = 0.4, ly = -0.4, lz = 0.82;
+    return 0.55 + 0.45 * Math.max(0, nx * lx + ny * ly + nz * lz);
+}
+
+/**
+ * WebGL2 renderer for an outdoor location, terrain and models. Geometry is batched by texture once on load.
+ */
+export class OutdoorRenderer {
+    readonly canvas: HTMLCanvasElement;
+    private readonly _gl: WebGL2RenderingContext;
+    private readonly _program: WebGLProgram;
+    private readonly _uViewProj: WebGLUniformLocation;
+    private readonly _uFogColor: WebGLUniformLocation;
+    private readonly _uFog: WebGLUniformLocation;
+    private _batches: Batch[] = [];
+    private readonly _fallback: WebGLTexture;
+
+    constructor(width: number, height: number) {
+        this.canvas = document.createElement('canvas');
+        this.canvas.width = width;
+        this.canvas.height = height;
+        const gl = this.canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+        if (!gl)
+            throw new Error('WebGL2 is not supported on this device');
+        this._gl = gl;
+        this._program = link(gl, VERTEX_SHADER, FRAGMENT_SHADER);
+        this._uViewProj = gl.getUniformLocation(this._program, 'uViewProj')!;
+        this._uFogColor = gl.getUniformLocation(this._program, 'uFogColor')!;
+        this._uFog = gl.getUniformLocation(this._program, 'uFog')!;
+        this._fallback = this.upload(new RgbaImage(1, 1, new Uint8ClampedArray([128, 128, 128, 255])));
+    }
+
+    /**
+     * @param location                  Location to draw.
+     * @param tiles                     Tile table, for the terrain texture names.
+     * @param loadTexture               Loads a texture from bitmaps.lod, null if it doesn't exist.
+     */
+    async load(location: OdmLocation, tiles: TileTable, loadTexture: TextureLoader): Promise<void> {
+        const groups = new Map<string, { data: number[]; size: [number, number] | null }>();
+        const group = (name: string): number[] => {
+            let g = groups.get(name);
+            if (!g) {
+                g = { data: [], size: null };
+                groups.set(name, g);
+            }
+            return g.data;
+        };
+
+        // Terrain. Each cell is one tile texture stretched over two triangles.
+        for (let gy = 0; gy < 127; gy++) {
+            for (let gx = 0; gx < 127; gx++) {
+                const name = tiles.tile(location.tileMap[gy * 128 + gx]).textureName.toLowerCase() || 'pending';
+                const h = (x: number, y: number): number => 32 * location.heightMap[y * 128 + x];
+                const [x0, y0] = gridToWorld(gx, gy);
+                const [x1, y1] = gridToWorld(gx + 1, gy + 1);
+                const z00 = h(gx, gy), z10 = h(gx + 1, gy), z01 = h(gx, gy + 1), z11 = h(gx + 1, gy + 1);
+                const nx = (z00 - z10 + z01 - z11) / 2, ny = (z01 - z00 + z11 - z10) / 2;
+                const shade = shadeFor(nx / 512, ny / 512, 1 / Math.hypot(nx / 512, ny / 512, 1));
+                const v = (x: number, y: number, z: number, u: number, w: number): number[] => [x, y, z, u, w, shade];
+                group(name).push(
+                    ...v(x0, y0, z00, 0, 0), ...v(x1, y0, z10, 1, 0), ...v(x1, y1, z11, 1, 1),
+                    ...v(x0, y0, z00, 0, 0), ...v(x1, y1, z11, 1, 1), ...v(x0, y1, z01, 0, 1),
+                );
+            }
+        }
+
+        // Models, with texel uvs that are divided by the texture size once the texture is loaded.
+        const modelGroups = new Map<string, number[]>();
+        for (const model of location.models) {
+            for (const face of model.faces) {
+                if (face.attributes & (FACE_IS_INVISIBLE | FACE_IS_PORTAL) || face.vertexIds.length < 3)
+                    continue;
+                const shade = shadeFor(...face.normal);
+                const data = modelGroups.get(face.texture.toLowerCase()) ?? [];
+                modelGroups.set(face.texture.toLowerCase(), data);
+                const vert = (i: number): number[] => {
+                    const id = face.vertexIds[i];
+                    return [model.vertices[id * 3], model.vertices[id * 3 + 1], model.vertices[id * 3 + 2],
+                        face.textureUs[i] + face.textureDeltaU, face.textureVs[i] + face.textureDeltaV, shade];
+                };
+                for (let i = 1; i + 1 < face.vertexIds.length; i++)
+                    data.push(...vert(0), ...vert(i), ...vert(i + 1));
+            }
+        }
+
+        const names = new Set([...groups.keys(), ...modelGroups.keys()]);
+        const textures = new Map<string, RgbaImage | null>();
+        await Promise.all([...names].map(async n => textures.set(n, await loadTexture(n).catch(() => null))));
+
+        this.dispose();
+        for (const [name, { data }] of groups)
+            this.addBatch(textures.get(name) ?? null, data);
+        for (const [name, data] of modelGroups) {
+            const image = textures.get(name) ?? null;
+            const w = image?.width ?? 128, h = image?.height ?? 128;
+            for (let i = 0; i < data.length; i += STRIDE) {
+                data[i + 3] /= w;
+                data[i + 4] /= h;
+            }
+            this.addBatch(image, data);
+        }
+    }
+
+    render(camera: Camera, skyColor: [number, number, number]): void {
+        const gl = this._gl;
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        gl.clearColor(skyColor[0], skyColor[1], skyColor[2], 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.useProgram(this._program);
+
+        const dir: [number, number, number] = [
+            Math.cos(camera.yaw) * Math.cos(camera.pitch),
+            Math.sin(camera.yaw) * Math.cos(camera.pitch),
+            Math.sin(camera.pitch),
+        ];
+        const proj = perspective(Math.PI / 3, this.canvas.width / this.canvas.height, 16, 40000);
+        gl.uniformMatrix4fv(this._uViewProj, false, multiply(proj, lookDir([camera.x, camera.y, camera.z], dir)));
+        gl.uniform3f(this._uFogColor, skyColor[0], skyColor[1], skyColor[2]);
+        gl.uniform2f(this._uFog, 16000, 38000);
+
+        for (const batch of this._batches) {
+            gl.bindTexture(gl.TEXTURE_2D, batch.texture);
+            gl.bindVertexArray(batch.vao);
+            gl.drawArrays(gl.TRIANGLES, 0, batch.count);
+        }
+        gl.bindVertexArray(null);
+    }
+
+    dispose(): void {
+        const gl = this._gl;
+        for (const batch of this._batches) {
+            gl.deleteVertexArray(batch.vao);
+            if (batch.texture !== this._fallback)
+                gl.deleteTexture(batch.texture);
+        }
+        this._batches = [];
+    }
+
+    private addBatch(image: RgbaImage | null, data: number[]): void {
+        if (data.length === 0)
+            return;
+        const gl = this._gl;
+        const vao = gl.createVertexArray()!;
+        gl.bindVertexArray(vao);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+        const attrib = (name: string, size: number, offset: number): void => {
+            const loc = gl.getAttribLocation(this._program, name);
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE * 4, offset * 4);
+        };
+        attrib('aPos', 3, 0);
+        attrib('aUv', 2, 3);
+        attrib('aShade', 1, 5);
+        gl.bindVertexArray(null);
+        this._batches.push({ texture: image ? this.upload(image) : this._fallback, vao, count: data.length / STRIDE });
+    }
+
+    private upload(image: RgbaImage): WebGLTexture {
+        const gl = this._gl;
+        const texture = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+            new Uint8Array(image.pixels.buffer, image.pixels.byteOffset, image.pixels.byteLength));
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        return texture;
+    }
+}
+
+function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
+    const compile = (type: number, src: string): WebGLShader => {
+        const shader = gl.createShader(type)!;
+        gl.shaderSource(shader, src);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
+            throw new Error(gl.getShaderInfoLog(shader) ?? 'Shader compilation failed');
+        return shader;
+    };
+    const program = gl.createProgram()!;
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+        throw new Error(gl.getProgramInfoLog(program) ?? 'Program linking failed');
+    return program;
+}

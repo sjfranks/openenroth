@@ -4,6 +4,8 @@ import { ResourceManager } from './engine/resourceManager.js';
 import { AssetBrowser } from './gui/assetBrowser.js';
 import { ImageScreen } from './gui/imageScreen.js';
 import { MainMenu } from './gui/mainMenu.js';
+import { OutdoorScreen } from './gui/outdoorScreen.js';
+import { TileTable } from './engine/tileTable.js';
 import { Screen } from './gui/screen.js';
 import { DEFAULT_KEY_BINDINGS } from './io/inputAction.js';
 import { EventType, InputEvent, MouseButton } from './platform/inputEvents.js';
@@ -103,8 +105,32 @@ async function start(files: FileList | null): Promise<void> {
         const notPorted = (what: string) => (): void => {
             menu.status = `${what} is not ported to the web yet.`;
         };
+        const tiles = TileTable.parse(await resources.eventsData('dtile.bin'));
+        const maps = resources.outdoorMaps();
+        const mapSelect = document.getElementById('map-select') as HTMLSelectElement;
+        mapSelect.replaceChildren(...maps.map(m => new Option(m, m)));
+        let outdoor: OutdoorScreen | null = null;
+        const enterMap = async (name: string): Promise<void> => {
+            menu.status = `Loading ${name}…`;
+            try {
+                const next = await OutdoorScreen.create(resources, tiles, name, () => {
+                    screen = menu;
+                    menu.status = '';
+                });
+                outdoor?.dispose();
+                outdoor = next;
+                screen = next;
+                mapSelect.value = name;
+            } catch (e) {
+                menu.status = `Cannot load ${name}: ${(e as Error).message}`;
+                screen = menu;
+            }
+        };
+        mapSelect.onchange = () => void enterMap(mapSelect.value);
+        mapSelect.classList.toggle('hidden', maps.length === 0);
+
         const menu: MainMenu = await MainMenu.create(resources, {
-            newGame: notPorted('Party creation'),
+            newGame: maps.length === 0 ? notPorted('games.lod is missing, so the outdoor maps') : () => void enterMap(maps.includes('out01.odm') ? 'out01.odm' : maps[0]),
             loadGame: notPorted('Loading games'),
             credits: notPorted('Credits'),
             exit: () => {

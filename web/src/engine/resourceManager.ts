@@ -23,6 +23,7 @@ export class ResourceManager {
         readonly bitmaps: LodReader,
         readonly events: LodReader,
         readonly sprites: LodReader | null,
+        readonly games: LodReader | null,
     ) {}
 
     /**
@@ -35,7 +36,8 @@ export class ResourceManager {
                 throw new Exception(`Required file '${path}' is missing from the picked game folder`);
         const [icons, bitmaps, events] = await Promise.all(REQUIRED_LODS.map(async p => new LodReader(await fs.read(p))));
         const sprites = fs.exists('data/sprites.lod') ? new LodReader(await fs.read('data/sprites.lod'), { allowDuplicates: true }) : null;
-        return new ResourceManager(icons, bitmaps, events, sprites);
+        const games = fs.exists('data/games.lod') ? new LodReader(await fs.read('data/games.lod')) : null;
+        return new ResourceManager(icons, bitmaps, events, sprites, games);
     }
 
     async eventsData(filename: string): Promise<Uint8Array> {
@@ -47,6 +49,17 @@ export class ResourceManager {
         const data = await this.eventsData(filename);
         const end = data.indexOf(0x1A);
         return new TextDecoder('windows-1252').decode(end === -1 ? data : data.subarray(0, end));
+    }
+
+    /** @return                         Names of the outdoor maps in games.lod. */
+    outdoorMaps(): string[] {
+        return this.games?.ls().filter(n => n.endsWith('.odm')) ?? [];
+    }
+
+    async gamesData(filename: string): Promise<Uint8Array> {
+        if (!this.games)
+            throw new Exception('data/games.lod is missing from the picked game folder');
+        return (await lod.decodeMaybeCompressed(this.games.read(filename))).bytes;
     }
 
     async icon(filename: string): Promise<RgbaImage> {

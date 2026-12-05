@@ -7,5 +7,5 @@
     "noEmit": false,
     "types": ["node"]
   },
-  "include": ["src/utility", "src/library", "src/io", "src/platform/inputEvents.ts", "src/platform/touchInput.ts", "src/platform/layout.ts", "test"]
+  "include": ["src/utility", "src/library", "src/io", "src/engine/outdoor", "src/engine/tileTable.ts", "src/engine/party.ts", "src/platform/inputEvents.ts", "src/platform/touchInput.ts", "src/platform/layout.ts", "test"]
 }
