@@ -55,6 +55,19 @@ export interface OdmLocation {
     /** Global tile ids, 0 for cells without a valid tile. */
     tileMap: Int16Array;
     models: OdmModel[];
+    decorations: OdmDecoration[];
+}
+
+export const LEVEL_DECORATION_INVISIBLE = 0x20;
+
+export interface OdmDecoration {
+    /** Internal name in the decoration table, the desc id stored in the file is stale and looked up by this name. */
+    name: string;
+    flags: number;
+    position: [number, number, number];
+    /** 2048 per turn. */
+    yaw: number;
+    eventId: number;
 }
 
 /**
@@ -168,5 +181,19 @@ export function parseOdm(data: Uint8Array, tiles: TileTable, displayPath = ''): 
         return { name: h.name, vertices, faces, boundingBox: { min: h.min, max: h.max } };
     });
 
-    return { skyTexture, baseTileIds, heightMap, tileMap, models };
+    const decorationCount = stream.u32();
+    const rawDecorations: Omit<OdmDecoration, 'name'>[] = [];
+    for (let i = 0; i < decorationCount; i++) {
+        stream.skip(2); // Desc id.
+        const flags = stream.u16();
+        const position: [number, number, number] = [stream.i32(), stream.i32(), stream.i32()];
+        const yaw = stream.i32();
+        stream.skip(2); // Cog.
+        const eventId = stream.u16();
+        stream.skip(8);
+        rawDecorations.push({ flags, position, yaw, eventId });
+    }
+    const decorations = rawDecorations.map(d => ({ ...d, name: stream.fixedString(32) }));
+
+    return { skyTexture, baseTileIds, heightMap, tileMap, models, decorations };
 }

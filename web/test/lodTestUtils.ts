@@ -98,7 +98,15 @@ export interface TestOdmModel {
 }
 
 /** Builds an MM7 `.odm` with the given tilesets, height and tile maps, and models. */
-export function makeOdm(tilesets: number[], height: (x: number, y: number) => number, tile: (x: number, y: number) => number, models: TestOdmModel[]): Uint8Array {
+export interface TestOdmDecoration {
+    name: string;
+    position: [number, number, number];
+    yaw?: number;
+    flags?: number;
+}
+
+export function makeOdm(tilesets: number[], height: (x: number, y: number) => number, tile: (x: number, y: number) => number, models: TestOdmModel[],
+                        decorations: TestOdmDecoration[] = []): Uint8Array {
     const parts: ArrayLike<number>[] = [];
     parts.push(fixed('blank', 32), fixed('default.odm', 32), fixed('MM6 Outdoor v7.00', 32), fixed('sky', 32), fixed('', 32));
     for (const t of tilesets)
@@ -141,7 +149,12 @@ export function makeOdm(tilesets: number[], height: (x: number, y: number) => nu
         for (const f of m.faces)
             parts.push(fixed(f.texture, 10));
     }
-    parts.push(u32(0), u32(0), new Uint8Array(128 * 128 * 4), u32(0)); // Decorations, pid list, decoration map, spawns.
+    parts.push(u32(decorations.length));
+    for (const d of decorations)
+        parts.push([...u16(0), ...u16(d.flags ?? 0), ...u32(d.position[0]), ...u32(d.position[1]), ...u32(d.position[2]), ...u32(d.yaw ?? 0), ...new Array<number>(12).fill(0)]);
+    for (const d of decorations)
+        parts.push(fixed(d.name, 32));
+    parts.push(u32(0), new Uint8Array(128 * 128 * 4), u32(0)); // Pid list, decoration map, spawns.
     return concat(...parts);
 }
 
@@ -184,4 +197,39 @@ export function makeBlockFont(height: number, width: number): Uint8Array {
             for (let x = 0; x < width; x++)
                 pixels[(c - 32) * width * height + y * width + x] = c === 32 ? 0 : x === width - 1 ? 1 : 255;
     return concat(header, metrics, offsets, pixels);
+}
+
+/** Builds a `ddeclist.bin` in MM7 layout. */
+export function makeDecorationList(decorations: { name: string; height: number; radius: number; spriteId: number; flags: number }[]): Uint8Array {
+    const parts: ArrayLike<number>[] = [u32(decorations.length)];
+    for (const d of decorations)
+        parts.push([...fixed(d.name, 32), ...fixed('', 32), ...u16(0), ...u16(d.height), ...u16(d.radius), ...u16(0), ...u16(d.spriteId), ...u16(d.flags), ...u16(0), ...u16(0), 0, 0, 0, 0]);
+    return concat(...parts);
+}
+
+/** Builds a `dsft.bin` in MM7 layout. Lengths are in ticks, multiples of 8. */
+export function makeSpriteFrames(frames: { name: string; texture: string; scale: number; flags: number; palette: number; frameLength?: number; animationLength?: number }[]): Uint8Array {
+    const parts: ArrayLike<number>[] = [u32(frames.length), u32(0)];
+    for (const f of frames)
+        parts.push([...fixed(f.name, 12), ...fixed(f.texture, 12), ...new Array<number>(16).fill(0), ...u32(Math.round(f.scale * 65536)), ...u32(f.flags),
+            ...u16(0), ...u16(f.palette), ...u16(0), ...u16((f.frameLength ?? 0) / 8), ...u16((f.animationLength ?? 0) / 8), ...u16(0)]);
+    return concat(...parts);
+}
+
+/** Builds an MM6 sprite with every line full, uncompressed. */
+export function makeSprite(name: string, width: number, height: number, paletteId: number, pixel: (x: number, y: number) => number): Uint8Array {
+    const header = [...fixed(name, 12), ...u32(width * height), ...u16(width), ...u16(height), ...u16(paletteId), ...u16(0), ...u16(0), ...u16(0), ...u32(0)];
+    const lines: number[] = [];
+    for (let y = 0; y < height; y++)
+        lines.push(...u16(0), ...u16(width), ...u32(y * width));
+    const pixels = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++)
+            pixels[y * width + x] = pixel(x, y);
+    return concat(header, lines, pixels);
+}
+
+/** Builds an MM6 palette entry. */
+export function makePalette(rgb: Uint8Array): Uint8Array {
+    return concat(new Uint8Array(48), rgb);
 }

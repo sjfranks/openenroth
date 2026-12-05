@@ -47,8 +47,16 @@ function containsXY(p: Polygon, x: number, y: number): boolean {
 export class OutdoorCollisions {
     private readonly _floors: Polygon[] = [];
     private readonly _walls: Polygon[] = [];
+    private readonly _cylinders: { x: number; y: number; z: number; radius: number; height: number }[] = [];
 
-    constructor(location: OdmLocation, private readonly _terrain: OutdoorTerrain) {
+    /**
+     * @param location                  Location with the models.
+     * @param _terrain                  Terrain heights.
+     * @param cylinders                 Solid decorations, as upright cylinders standing at `z`.
+     */
+    constructor(location: OdmLocation, private readonly _terrain: OutdoorTerrain,
+                cylinders: { x: number; y: number; z: number; radius: number; height: number }[] = []) {
+        this._cylinders = cylinders;
         for (const model of location.models) {
             for (const face of model.faces) {
                 if (face.attributes & FACE_ETHEREAL || face.vertexIds.length < 3)
@@ -111,6 +119,19 @@ export class OutdoorCollisions {
                     moved = true;
                 }
             }
+            for (const c of this._cylinders) {
+                if (c.z + c.height <= z + STEP_HEIGHT || c.z >= z + height)
+                    continue;
+                const dx = x - c.x, dy = y - c.y;
+                const minDist = c.radius + PARTY_RADIUS;
+                const dist = Math.hypot(dx, dy);
+                if (dist >= minDist)
+                    continue;
+                const [nx, ny] = dist > 1e-3 ? [dx / dist, dy / dist] : normalize2(fromX - c.x, fromY - c.y);
+                x = c.x + nx * minDist;
+                y = c.y + ny * minDist;
+                moved = true;
+            }
             if (!moved)
                 break;
         }
@@ -155,4 +176,9 @@ function pushOutOfWall(p: Polygon, fromX: number, fromY: number, x: number, y: n
     if (dist < 1e-3)
         return [fromX, fromY];
     return [cx + ox / dist * PARTY_RADIUS, cy + oy / dist * PARTY_RADIUS];
+}
+
+function normalize2(x: number, y: number): [number, number] {
+    const len = Math.hypot(x, y);
+    return len > 1e-3 ? [x / len, y / len] : [1, 0];
 }

@@ -55,6 +55,17 @@ export interface Camera {
     pitch: number;
 }
 
+/** Upright sprite quad, bottom center at `(x, y, z)`, in world units. */
+export interface Billboard {
+    x: number;
+    y: number;
+    z: number;
+    width: number;
+    height: number;
+    mirror: boolean;
+    texture: WebGLTexture;
+}
+
 export type TextureLoader = (name: string) => Promise<RgbaImage | null>;
 
 /** Light comes from the south-east and above, faces turned away get darker. */
@@ -74,6 +85,8 @@ export class OutdoorRenderer {
     private readonly _uFogColor: WebGLUniformLocation;
     private readonly _uFog: WebGLUniformLocation;
     private _batches: Batch[] = [];
+    private _billboardVao: WebGLVertexArrayObject | null = null;
+    private _billboardBuffer: WebGLBuffer | null = null;
     private readonly _fallback: WebGLTexture;
 
     constructor(width: number, height: number) {
@@ -162,7 +175,20 @@ export class OutdoorRenderer {
         }
     }
 
-    render(camera: Camera, skyColor: [number, number, number]): void {
+    /**
+     * Uploads a sprite image for `drawBillboards`.
+     *
+     * @return                          Texture handle.
+     */
+    uploadSprite(image: RgbaImage): WebGLTexture {
+        const texture = this.upload(image);
+        const gl = this._gl;
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return texture;
+    }
+
+    render(camera: Camera, skyColor: [number, number, number], billboards: Billboard[] = []): void {
         const gl = this._gl;
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
         gl.clearColor(skyColor[0], skyColor[1], skyColor[2], 1);
@@ -185,7 +211,45 @@ export class OutdoorRenderer {
             gl.bindVertexArray(batch.vao);
             gl.drawArrays(gl.TRIANGLES, 0, batch.count);
         }
+        this.drawBillboards(camera, billboards);
         gl.bindVertexArray(null);
+    }
+
+    /** Draws upright quads that turn around their vertical axis to face the camera. */
+    private drawBillboards(camera: Camera, billboards: Billboard[]): void {
+        if (billboards.length === 0)
+            return;
+        const gl = this._gl;
+        const lx = -Math.sin(camera.yaw), ly = Math.cos(camera.yaw); // Camera's left.
+        const data = new Float32Array(billboards.length * 6 * STRIDE);
+        let o = 0;
+        for (const b of billboards) {
+            const hw = b.width / 2;
+            const x0 = b.x + lx * hw, y0 = b.y + ly * hw;
+            const x1 = b.x - lx * hw, y1 = b.y - ly * hw;
+            const z0 = b.z, z1 = b.z + b.height;
+            const u0 = b.mirror ? 1 : 0, u1 = b.mirror ? 0 : 1;
+            const quad = [x0, y0, z1, u0, 0, x1, y1, z1, u1, 0, x1, y1, z0, u1, 1, x0, y0, z1, u0, 0, x1, y1, z0, u1, 1, x0, y0, z0, u0, 1];
+            for (let i = 0; i < 6; i++) {
+                data.set(quad.slice(i * 5, i * 5 + 5), o);
+                data[o + 5] = 1;
+                o += STRIDE;
+            }
+        }
+        if (!this._billboardVao) {
+            this._billboardVao = gl.createVertexArray()!;
+            gl.bindVertexArray(this._billboardVao);
+            this._billboardBuffer = gl.createBuffer()!;
+            gl.bindBuffer(gl.ARRAY_BUFFER, this._billboardBuffer);
+            this.bindAttributes();
+        }
+        gl.bindVertexArray(this._billboardVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._billboardBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+        billboards.forEach((b, i) => {
+            gl.bindTexture(gl.TEXTURE_2D, b.texture);
+            gl.drawArrays(gl.TRIANGLES, i * 6, 6);
+        });
     }
 
     dispose(): void {
@@ -207,6 +271,13 @@ export class OutdoorRenderer {
         const buffer = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+        this.bindAttributes();
+        gl.bindVertexArray(null);
+        this._batches.push({ texture: image ? this.upload(image) : this._fallback, vao, count: data.length / STRIDE });
+    }
+
+    private bindAttributes(): void {
+        const gl = this._gl;
         const attrib = (name: string, size: number, offset: number): void => {
             const loc = gl.getAttribLocation(this._program, name);
             gl.enableVertexAttribArray(loc);
@@ -215,8 +286,6 @@ export class OutdoorRenderer {
         attrib('aPos', 3, 0);
         attrib('aUv', 2, 3);
         attrib('aShade', 1, 5);
-        gl.bindVertexArray(null);
-        this._batches.push({ texture: image ? this.upload(image) : this._fallback, vao, count: data.length / STRIDE });
     }
 
     private upload(image: RgbaImage): WebGLTexture {

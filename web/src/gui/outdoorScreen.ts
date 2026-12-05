@@ -2,6 +2,9 @@ import { OutdoorRenderer } from '../engine/graphics/outdoorRenderer.js';
 import { parseOdm } from '../engine/outdoor/odm.js';
 import { OutdoorTerrain } from '../engine/outdoor/outdoorTerrain.js';
 import { OutdoorCollisions } from '../engine/outdoor/collisions.js';
+import { Decorations } from '../engine/outdoor/decorations.js';
+import { DecorationTable } from '../engine/decorationTable.js';
+import { SpriteFrameTable, TICKS_PER_REALTIME_SECOND } from '../engine/spriteFrameTable.js';
 import { Party, PARTY_EYE_LEVEL } from '../engine/party.js';
 import { Renderer, TextRenderer } from '../engine/renderer.js';
 import { ResourceManager } from '../engine/resourceManager.js';
@@ -23,6 +26,7 @@ export class OutdoorScreen implements Screen {
         private readonly _world: OutdoorCollisions,
         private readonly _party: Party,
         private readonly _font: TextRenderer | null,
+        private readonly _decorations: Decorations | null,
         private readonly _onEscape: () => void,
     ) {}
 
@@ -31,11 +35,22 @@ export class OutdoorScreen implements Screen {
         const location = parseOdm(data, tiles, mapName);
         const gl = new OutdoorRenderer(640, 480);
         await gl.load(location, tiles, async name => resources.bitmaps.exists(name) ? resources.bitmap(name) : null);
-        const world = new OutdoorCollisions(location, new OutdoorTerrain(location.heightMap));
+        let decorations: Decorations | null = null;
+        if (resources.sprites && resources.events.exists('ddeclist.bin') && resources.events.exists('dsft.bin')) {
+            const table = DecorationTable.parse(await resources.eventsData('ddeclist.bin'));
+            const frames = SpriteFrameTable.parse(await resources.eventsData('dsft.bin'));
+            decorations = new Decorations(location.decorations, table, frames,
+                async (name, paletteId) => resources.sprites!.exists(name) ? resources.sprite(name, paletteId) : null,
+                image => gl.uploadSprite(image));
+        }
+        const cylinders = (decorations?.placed ?? []).filter(p => p.blocks).map(p => ({
+            x: p.decoration.position[0], y: p.decoration.position[1], z: p.decoration.position[2], radius: p.radius, height: p.height,
+        }));
+        const world = new OutdoorCollisions(location, new OutdoorTerrain(location.heightMap), cylinders);
         const party = new Party();
         party.placeAt(0, 0, world);
         const font = resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
-        return new OutdoorScreen(mapName, gl, world, party, font, onEscape);
+        return new OutdoorScreen(mapName, gl, world, party, font, decorations, onEscape);
     }
 
     update(renderer: Renderer): void {
@@ -45,7 +60,8 @@ export class OutdoorScreen implements Screen {
         this._party.update(this._held, dt, this._world);
 
         const p = this._party;
-        this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR);
+        const billboards = this._decorations?.billboards(p.x, p.y, now / 1000 * TICKS_PER_REALTIME_SECOND, 16000) ?? [];
+        this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR, billboards);
         renderer.ctx.drawImage(this._gl.canvas, 0, 0, 640, 480);
 
         if (this._font) {

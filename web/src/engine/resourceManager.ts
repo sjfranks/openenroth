@@ -83,11 +83,16 @@ export class ResourceManager {
         return lod.decodePalette(this.bitmaps.read(name));
     }
 
-    async sprite(filename: string): Promise<RgbaImage> {
+    /**
+     * @param filename                  Sprite name in sprites.lod.
+     * @param paletteId                 Palette to draw the sprite with, the sprite's own palette if omitted. Sprite
+     *                                  frames carry their own palette, which can differ from the sprite's.
+     */
+    async sprite(filename: string, paletteId?: number): Promise<RgbaImage> {
         if (!this.sprites)
             throw new Exception('data/sprites.lod is missing from the picked game folder');
         const sprite = await lod.decodeSprite(this.sprites.read(filename));
-        const palette = (await this.palette(sprite.paletteId)).clone();
+        const palette = (await this.palette(paletteId || sprite.paletteId)).clone();
         palette.colors[0] = 0; // Sprite pixel 0 is transparent.
         return makeRgbaImage(sprite.image, palette);
     }
