@@ -24,12 +24,16 @@ export interface SpriteFrame {
 
 /** Port of `SpriteFrameTable`, read from `dsft.bin` in events.lod. */
 export class SpriteFrameTable {
-    constructor(readonly frames: SpriteFrame[]) {}
+    /**
+     * @param frames                    Sprite frames.
+     * @param eframes                   Frame ids sorted by sprite name, case-insensitive.
+     */
+    constructor(readonly frames: SpriteFrame[], private readonly _eframes: number[] = []) {}
 
     static parse(data: Uint8Array): SpriteFrameTable {
         const stream = new BinaryReader(data, 'dsft.bin');
         const frameCount = stream.u32();
-        stream.skip(4); // eframe count, the sorted index that we don't need.
+        const eframeCount = stream.u32();
         const frames: SpriteFrame[] = [];
         for (let i = 0; i < frameCount; i++) {
             const start = stream.position;
@@ -46,7 +50,30 @@ export class SpriteFrameTable {
             stream.skip(ENTRY_SIZE_MM7 - (stream.position - start));
             frames.push({ spriteName, textureName, scale, flags, paletteId, frameLength, animationLength });
         }
-        return new SpriteFrameTable(frames);
+        const eframes: number[] = [];
+        for (let i = 0; i < eframeCount; i++)
+            eframes.push(stream.u16());
+        return new SpriteFrameTable(frames, eframes);
+    }
+
+    /**
+     * Port of `SpriteFrameTable::FastFindSprite`.
+     *
+     * @param name                      Sprite name, case-insensitive.
+     * @return                          Id of the frame the sorted index finds for this name, or 0 if there is none.
+     */
+    spriteId(name: string): number {
+        const key = name.toLowerCase();
+        let lo = 0, hi = this._eframes.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if ((this.frames[this._eframes[mid]]?.spriteName.toLowerCase() ?? '') < key)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        const id = this._eframes[lo];
+        return id !== undefined && this.frames[id]?.spriteName.toLowerCase() === key ? id : 0;
     }
 
     /** Port of `SpriteFrameTable::GetFrame`. */

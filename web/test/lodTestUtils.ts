@@ -209,10 +209,13 @@ export function makeDecorationList(decorations: { name: string; height: number; 
 
 /** Builds a `dsft.bin` in MM7 layout. Lengths are in ticks, multiples of 8. */
 export function makeSpriteFrames(frames: { name: string; texture: string; scale: number; flags: number; palette: number; frameLength?: number; animationLength?: number }[]): Uint8Array {
-    const parts: ArrayLike<number>[] = [u32(frames.length), u32(0)];
+    const parts: ArrayLike<number>[] = [u32(frames.length), u32(frames.length)];
     for (const f of frames)
         parts.push([...fixed(f.name, 12), ...fixed(f.texture, 12), ...new Array<number>(16).fill(0), ...u32(Math.round(f.scale * 65536)), ...u32(f.flags),
             ...u16(0), ...u16(f.palette), ...u16(0), ...u16((f.frameLength ?? 0) / 8), ...u16((f.animationLength ?? 0) / 8), ...u16(0)]);
+    const sorted = frames.map((f, i) => ({ name: f.name.toLowerCase(), i })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : a.i - b.i);
+    for (const { i } of sorted)
+        parts.push(u16(i));
     return concat(...parts);
 }
 
@@ -232,4 +235,35 @@ export function makeSprite(name: string, width: number, height: number, paletteI
 /** Builds an MM6 palette entry. */
 export function makePalette(rgb: Uint8Array): Uint8Array {
     return concat(new Uint8Array(48), rgb);
+}
+
+/** Builds a `dmonlist.bin` with the given heights, radii, names and sprite names. */
+export function makeMonsterList(monsters: { height: number; radius: number; name: string; sprites: string[] }[]): Uint8Array {
+    const parts: ArrayLike<number>[] = [u32(monsters.length)];
+    for (const m of monsters) {
+        const sprites: number[] = [];
+        for (let i = 0; i < 8; i++)
+            sprites.push(...fixed(m.sprites[i] ?? '', 10));
+        parts.push([...u16(m.height), ...u16(m.radius), ...new Array<number>(16).fill(0), ...fixed(m.name, 32), ...sprites, ...new Array<number>(20).fill(0)]);
+    }
+    return concat(...parts);
+}
+
+/** Builds an outdoor delta, `.ddm`, for a map with the given face and decoration counts and the given actors. */
+export function makeDdm(faceCount: number, decorationCount: number,
+                        actors: { monsterId: number; position: [number, number, number]; yaw: number; aiState: number; animation: number; actionTime: number }[]): Uint8Array {
+    const parts: ArrayLike<number>[] = [new Uint8Array(40 + 2 * 88 * 11 + 4 * faceCount + 2 * decorationCount), u32(actors.length)];
+    for (const a of actors) {
+        const actor = new Uint8Array(0x344);
+        const view = new DataView(actor.buffer);
+        view.setUint16(96, a.monsterId, true);
+        a.position.forEach((v, i) => view.setInt16(142 + 2 * i, v, true));
+        view.setUint16(154, a.yaw, true);
+        view.setInt16(176, a.aiState, true);
+        view.setUint16(178, a.animation, true);
+        view.setUint32(184, a.actionTime, true);
+        parts.push(actor);
+    }
+    parts.push(new Uint8Array(64)); // The rest of the delta, which the reader doesn't get to.
+    return concat(...parts);
 }

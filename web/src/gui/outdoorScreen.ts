@@ -3,6 +3,9 @@ import { parseOdm } from '../engine/outdoor/odm.js';
 import { OutdoorTerrain } from '../engine/outdoor/outdoorTerrain.js';
 import { OutdoorCollisions } from '../engine/outdoor/collisions.js';
 import { Decorations } from '../engine/outdoor/decorations.js';
+import { Actors, parseDeltaActors } from '../engine/outdoor/actors.js';
+import { MonsterList } from '../engine/monsterList.js';
+import { SpriteCache } from '../engine/graphics/spriteCache.js';
 import { DecorationTable } from '../engine/decorationTable.js';
 import { SpriteFrameTable, TICKS_PER_REALTIME_SECOND } from '../engine/spriteFrameTable.js';
 import { Party, PARTY_EYE_LEVEL } from '../engine/party.js';
@@ -48,6 +51,7 @@ export const NEW_GAME_START: PartyStart = { x: 12552, y: 800, yaw: 512 };
 export class OutdoorScreen implements Screen {
     private readonly _held = new Set<InputAction>();
     private _lastTime = performance.now();
+    private readonly _startTime = performance.now();
     private _travel: TravelPanel | null = null;
     private _travelOpening = false;
     private _pressed: Button | null = null;
@@ -61,6 +65,7 @@ export class OutdoorScreen implements Screen {
         private readonly _frame: GameFrame | null,
         private readonly _font: TextRenderer | null,
         private readonly _decorations: Decorations | null,
+        private readonly _actors: Actors | null,
         private readonly _mapId: MapId,
     ) {}
 
@@ -71,12 +76,19 @@ export class OutdoorScreen implements Screen {
         const gl = new OutdoorRenderer(VIEWPORT.w, VIEWPORT.h, ODM_FOV_X);
         await gl.load(location, tiles, async name => resources.bitmaps.exists(name) ? resources.bitmap(name) : null);
         let decorations: Decorations | null = null;
-        if (resources.sprites && resources.events.exists('ddeclist.bin') && resources.events.exists('dsft.bin')) {
-            const table = DecorationTable.parse(await resources.eventsData('ddeclist.bin'));
+        let actors: Actors | null = null;
+        if (resources.sprites && resources.events.exists('dsft.bin')) {
             const frames = SpriteFrameTable.parse(await resources.eventsData('dsft.bin'));
-            decorations = new Decorations(location.decorations, table, frames,
+            const sprites = new SpriteCache(
                 async (name, paletteId) => resources.sprites!.exists(name) ? resources.sprite(name, paletteId) : null,
                 image => gl.uploadSprite(image));
+            if (resources.events.exists('ddeclist.bin'))
+                decorations = new Decorations(location.decorations, DecorationTable.parse(await resources.eventsData('ddeclist.bin')), frames, sprites);
+            const deltaName = mapName.replace(/\.odm$/i, '.ddm');
+            if (resources.events.exists('dmonlist.bin') && resources.games?.exists(deltaName)) {
+                const monsters = MonsterList.parse(await resources.eventsData('dmonlist.bin'));
+                actors = new Actors(parseDeltaActors(await resources.gamesData(deltaName), location, deltaName), monsters, frames, sprites);
+            }
         }
         const cylinders = (decorations?.placed ?? []).filter(p => p.blocks).map(p => ({
             x: p.decoration.position[0], y: p.decoration.position[1], z: p.decoration.position[2], radius: p.radius, height: p.height,
@@ -93,7 +105,7 @@ export class OutdoorScreen implements Screen {
         const frame = await GameFrame.create(resources, mapName);
         const font = !frame && resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
         const mapId = options.maps?.mapId(mapName) ?? MapId.INVALID;
-        return new OutdoorScreen(options, mapName, gl, world, party, frame, font, decorations, mapId);
+        return new OutdoorScreen(options, mapName, gl, world, party, frame, font, decorations, actors, mapId);
     }
 
     update(renderer: Renderer, mouse: { x: number; y: number }): void {
@@ -106,7 +118,11 @@ export class OutdoorScreen implements Screen {
         }
 
         const p = this._party;
-        const billboards = this._decorations?.billboards(p.x, p.y, now / 1000 * TICKS_PER_REALTIME_SECOND, 16000) ?? [];
+        const ticks = (now - this._startTime) / 1000 * TICKS_PER_REALTIME_SECOND;
+        const billboards = [
+            ...this._decorations?.billboards(p.x, p.y, ticks, 16000) ?? [],
+            ...this._actors?.billboards(p.x, p.y, ticks, 16000) ?? [],
+        ];
         this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR, billboards, now);
         const yaw = Math.round(p.yaw / (2 * Math.PI) * 2048) & 2047;
         if (this._frame) {

@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { ActorAnimation, MonsterList } from '../src/engine/monsterList.js';
+import { parseDeltaActors } from '../src/engine/outdoor/actors.js';
+import { parseOdm } from '../src/engine/outdoor/odm.js';
+import { SpriteFrameTable } from '../src/engine/spriteFrameTable.js';
+import { TileTable } from '../src/engine/tileTable.js';
+import { makeDdm, makeMonsterList, makeOdm, makeSpriteFrames, makeTileTable } from './lodTestUtils.js';
+
+test('Monster list looks monsters up by id, starting at 1', () => {
+    const list = MonsterList.parse(makeMonsterList([
+        { height: 200, radius: 50, name: 'Angel A', sprites: ['angsta', 'angwla'] },
+        { height: 100, radius: 30, name: 'Goblin A', sprites: ['gobsta'] },
+    ]));
+    assert.deepEqual(list.monster(2), { height: 100, radius: 30, internalName: 'Goblin A', spriteNames: ['gobsta', '', '', '', '', '', '', ''] });
+    assert.equal(list.monster(1)?.spriteNames[ActorAnimation.WALKING], 'angwla');
+    assert.equal(list.monster(3), undefined);
+});
+
+test('Sprite ids are found by name through the sorted index', () => {
+    const frames = SpriteFrameTable.parse(makeSpriteFrames([
+        { name: 'null', texture: 'null', scale: 1, flags: 0, palette: 0 },
+        { name: 'zebra', texture: 'z', scale: 1, flags: 0, palette: 0 },
+        { name: 'Apple', texture: 'a', scale: 1, flags: 0, palette: 0 },
+    ]));
+    assert.equal(frames.spriteId('apple'), 2);
+    assert.equal(frames.spriteId('ZEBRA'), 1);
+    assert.equal(frames.spriteId('pear'), 0);
+});
+
+test('Delta actors are read past the face attributes and decoration flags', () => {
+    const box = { vertices: [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]] as [number, number, number][],
+        faces: [{ vertexIds: [0, 1, 2], texture: 'a' }, { vertexIds: [0, 2, 3], texture: 'a' }] };
+    const tiles = TileTable.parse(makeTileTable([{ name: 'pending', tileset: 255, variant: 255 }]));
+    const location = parseOdm(makeOdm([0, 0, 0, 0], () => 0, () => 0, [box, box], [{ name: 'tree', position: [0, 0, 0] }]), tiles);
+    const actors = [
+        { monsterId: 7, position: [-1200, 3400, 96] as [number, number, number], yaw: 1536, aiState: 0, animation: ActorAnimation.STANDING, actionTime: 40 },
+        { monsterId: 2, position: [10, -20, 0] as [number, number, number], yaw: 0, aiState: 11, animation: ActorAnimation.WALKING, actionTime: 0 },
+    ];
+    assert.deepEqual(parseDeltaActors(makeDdm(4, 1, actors), location), actors);
+});
