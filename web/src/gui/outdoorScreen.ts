@@ -18,12 +18,17 @@ import { Localization } from '../engine/localization.js';
 import { MapId, MapTable } from '../engine/mapTable.js';
 import { MAX_PARTY_AXIS_DISTANCE, MapStartPoint, startPointPlacement, travelDestination, TravelDestination } from '../engine/outdoor/travel.js';
 import { EventType, InputEvent, MouseButton } from '../platform/inputEvents.js';
+import { LONG_PRESS_SLOP } from '../platform/touchInput.js';
 import { GameFrame, VIEWPORT } from './gameFrame.js';
 import { Button, Screen } from './screen.js';
 import { TravelPanel } from './travelPanel.js';
 
 const SKY_COLOR: [number, number, number] = [0.55, 0.7, 0.9];
 const ODM_FOV_X = 75 * Math.PI / 180;
+/** `MouseLookSensitivity`, yaw and pitch units of 2048 per turn per pixel of motion. */
+const MOUSE_LOOK_SENSITIVITY = 2.5;
+/** Pitch limit of `Mouse::DoMouseLook`, 2048 per turn. */
+const MOUSE_LOOK_MAX_PITCH = 320;
 /** `MouseInfoDepthOutdoor`, how far pointing at things shows their names. */
 const MOUSE_INFO_DEPTH_OUTDOOR = 12800;
 
@@ -58,6 +63,7 @@ export class OutdoorScreen implements Screen {
     private _travel: TravelPanel | null = null;
     private _travelOpening = false;
     private _pressed: Button | null = null;
+    private _look: { x: number; y: number; dragging: boolean } | null = null;
 
     private constructor(
         private readonly _options: OutdoorScreenOptions,
@@ -205,6 +211,7 @@ export class OutdoorScreen implements Screen {
             this.handleTravelEvent(this._travel, event);
             return;
         }
+        this.handleLook(event);
         if (event.type === EventType.ACTION_PRESS) {
             this._held.add(event.action);
             if (event.action === InputAction.ESCAPE)
@@ -215,6 +222,28 @@ export class OutdoorScreen implements Screen {
                 this._party.centerView();
         } else if (event.type === EventType.ACTION_RELEASE) {
             this._held.delete(event.action);
+        }
+    }
+
+    /** Dragging in the viewport with the left button turns and tilts the view, like `Mouse::DoMouseLook`. */
+    private handleLook(event: InputEvent): void {
+        if (event.type === EventType.MOUSE_BUTTON_PRESS) {
+            const inViewport = event.x >= VIEWPORT.x && event.x < VIEWPORT.x + VIEWPORT.w && event.y >= VIEWPORT.y && event.y < VIEWPORT.y + VIEWPORT.h;
+            this._look = event.button === MouseButton.LEFT && inViewport ? { x: event.x, y: event.y, dragging: false } : null;
+        } else if (event.type === EventType.MOUSE_BUTTON_RELEASE) {
+            this._look = null;
+        } else if (event.type === EventType.MOUSE_MOVE && this._look && event.buttons.has(MouseButton.LEFT)) {
+            const look = this._look;
+            const dx = event.x - look.x, dy = event.y - look.y;
+            if (!look.dragging && Math.abs(dx) <= LONG_PRESS_SLOP && Math.abs(dy) <= LONG_PRESS_SLOP)
+                return;
+            look.dragging = true;
+            look.x = event.x;
+            look.y = event.y;
+            const p = this._party;
+            p.yaw -= dx * MOUSE_LOOK_SENSITIVITY / 2048 * 2 * Math.PI;
+            const maxPitch = MOUSE_LOOK_MAX_PITCH / 2048 * 360;
+            p.pitch = Math.min(maxPitch, Math.max(-maxPitch, p.pitch - dy * MOUSE_LOOK_SENSITIVITY / 2048 * 360));
         }
     }
 

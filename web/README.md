@@ -28,7 +28,8 @@ button, shows any image entry of the picked LODs.
 
 Touches on the game surface follow the Android port, where `SdlEventLoop::dispatchTouchFingerEvent` turns a finger
 into the left mouse button. Only the first finger drives the cursor. A finger held still for half a second becomes a
-right click, since a phone has no right button and the game shows its info popups on one.
+right click, since a phone has no right button and the game shows its info popups on one. A finger dragged across
+the 3D view turns and tilts it, following OpenEnroth's mouse look.
 
 The movement pad sends the actions of the arrow keys, and the buttons next to it send the actions from the keyboard
 section of `GameConfig.h`. More of them are behind the More button. On desktop the default keyboard bindings work
