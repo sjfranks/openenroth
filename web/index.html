@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#000000">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="stylesheet" href="style.css">
+    <title>OpenEnroth</title>
+</head>
+<body>
+    <div id="app" data-orientation="landscape">
+        <canvas id="game"></canvas>
+        <div id="toolbar" class="hidden">
+            <button id="open-assets">Assets</button>
+            <button id="fullscreen">Fullscreen</button>
+        </div>
+        <div id="picker">
+            <h1>OpenEnroth</h1>
+            <p>OpenEnroth needs the data files of Might and Magic VII. Pick the game folder, the one that holds the
+               <code>data</code> folder. The files stay on this device.</p>
+            <label class="pick">Pick game folder<input id="folder-input" type="file" webkitdirectory multiple></label>
+            <label class="pick secondary">Or pick icons.lod, bitmaps.lod, events.lod and sprites.lod<input id="files-input" type="file" accept=".lod" multiple></label>
+            <p id="picker-status"></p>
+        </div>
+    </div>
+    <script type="module" src="main.js"></script>
+</body>
+</html>

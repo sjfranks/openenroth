@@ -1,0 +1,18 @@
+{
+  "name": "openenroth-web",
+  "private": true,
+  "version": "0.0.1",
+  "description": "TypeScript port of OpenEnroth for mobile browsers.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/main.js && cp index.html style.css manifest.webmanifest dist/ && cp ../resources/images/OpenEnroth.png dist/icon.png",
+    "serve": "npm run build && esbuild src/main.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/main.js --servedir=dist --serve=8080",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.test.json && node --test 'build-test/test/*.test.js'"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.3"
+  }
+}
