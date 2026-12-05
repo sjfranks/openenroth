@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ActorAnimation, MonsterList } from '../src/engine/monsterList.js';
+import { MonsterStats } from '../src/engine/monsterStats.js';
 import { Actors, parseDeltaActors } from '../src/engine/outdoor/actors.js';
 import { SpriteCache } from '../src/engine/graphics/spriteCache.js';
 import { parseOdm } from '../src/engine/outdoor/odm.js';
@@ -36,8 +37,8 @@ test('Delta actors are read past the face attributes and decoration flags', () =
     const tiles = TileTable.parse(makeTileTable([{ name: 'pending', tileset: 255, variant: 255 }]));
     const location = parseOdm(makeOdm([0, 0, 0, 0], () => 0, () => 0, [box, box], [{ name: 'tree', position: [0, 0, 0] }]), tiles);
     const actors = [
-        { monsterId: 7, position: [-1200, 3400, 96] as [number, number, number], yaw: 1536, aiState: 0, animation: ActorAnimation.STANDING, actionTime: 40 },
-        { monsterId: 2, position: [10, -20, 0] as [number, number, number], yaw: 0, aiState: 11, animation: ActorAnimation.WALKING, actionTime: 0 },
+        { npcId: 0, monsterId: 7, position: [-1200, 3400, 96] as [number, number, number], yaw: 1536, aiState: 0, animation: ActorAnimation.STANDING, actionTime: 40, uniqueNameIndex: 3 },
+        { npcId: 12, monsterId: 2, position: [10, -20, 0] as [number, number, number], yaw: 0, aiState: 11, animation: ActorAnimation.WALKING, actionTime: 0, uniqueNameIndex: 0 },
     ];
     assert.deepEqual(parseDeltaActors(makeDdm(4, 1, actors), location), actors);
 });
@@ -45,7 +46,16 @@ test('Delta actors are read past the face attributes and decoration flags', () =
 test('Living actors block the party, dead ones do not', () => {
     const monsters = MonsterList.parse(makeMonsterList([{ height: 150, radius: 40, name: 'Goblin A', sprites: [] }]));
     const frames = SpriteFrameTable.parse(makeSpriteFrames([]));
-    const actor = (aiState: number) => ({ monsterId: 1, position: [aiState, 0, 0] as [number, number, number], yaw: 0, aiState, animation: ActorAnimation.STANDING, actionTime: 0 });
-    const actors = new Actors([actor(0), actor(5), actor(6), actor(11)], monsters, frames, new SpriteCache(async () => null, () => ({})));
+    const actor = (aiState: number) => ({ npcId: 0, monsterId: 1, position: [aiState, 0, 0] as [number, number, number], yaw: 0, aiState,
+        animation: ActorAnimation.STANDING, actionTime: 0, uniqueNameIndex: 0 });
+    const actors = new Actors([actor(0), actor(5), actor(6), actor(11)], monsters, null, frames, new SpriteCache(async () => null, () => ({})));
     assert.deepEqual(actors.cylinders(), [{ x: 0, y: 0, z: 0, radius: 40, height: 150 }, { x: 6, y: 0, z: 0, radius: 40, height: 150 }]);
+});
+
+test('Monster names come from monsters.txt and unique names from placemon.txt', () => {
+    const stats = MonsterStats.parse('h\r\nh\r\nh\r\nh\r\n1\t"Angel"\tAngel A\r\n2\tGoblin\tGoblin A\r\n', 'h\r\n3\t"Sir Hairy Cheeks"\r\n');
+    assert.equal(stats.name(1), 'Angel');
+    assert.equal(stats.name(2), 'Goblin');
+    assert.equal(stats.uniqueName(3), 'Sir Hairy Cheeks');
+    assert.equal(stats.name(9), '');
 });

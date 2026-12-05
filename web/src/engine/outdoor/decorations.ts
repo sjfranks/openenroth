@@ -10,6 +10,13 @@ export interface PlacedDecoration {
     radius: number;
     height: number;
     blocks: boolean;
+    /** Status bar text, `undefined` for decorations whose text comes from events or NPC topics. */
+    label?: string;
+}
+
+/** Decoration ids that `LevelDecoration::IsInteractive` lists, their status bar text is an NPC topic. */
+function isInteractive(decorationId: number): boolean {
+    return [4, 5, 6, 11, 13, 14, 24, 34, 184, 187, 190].includes(decorationId) || (decorationId >= 206 && decorationId <= 221);
 }
 
 /**
@@ -25,7 +32,8 @@ export class Decorations {
         for (const decoration of decorations) {
             if (decoration.flags & LEVEL_DECORATION_INVISIBLE)
                 continue;
-            const data = table.decoration(table.decorationId(decoration.name));
+            const decorationId = table.decorationId(decoration.name);
+            const data = table.decoration(decorationId);
             if (data.flags & (DECORATION_DATA_DONT_DRAW | DECORATION_DATA_EMITS_FIRE))
                 continue;
             this.placed.push({
@@ -34,6 +42,7 @@ export class Decorations {
                 radius: data.radius,
                 height: data.height,
                 blocks: !(data.flags & DECORATION_DATA_MOVE_THROUGH) && data.radius > 0,
+                label: decoration.eventId || isInteractive(decorationId) ? undefined : data.hint,
             });
         }
     }
@@ -64,7 +73,7 @@ export class Decorations {
             const height = sprite.height * frame.scale;
             result.push({
                 x, y, z: frame.flags & SPRITE_FRAME_CENTER ? z - height / 2 : z,
-                width, height, mirror: image.mirror, texture: sprite.texture,
+                width, height, mirror: image.mirror, texture: sprite.texture, label: p.label,
             });
         }
         return result;

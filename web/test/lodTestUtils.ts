@@ -251,17 +251,20 @@ export function makeMonsterList(monsters: { height: number; radius: number; name
 
 /** Builds an outdoor delta, `.ddm`, for a map with the given face and decoration counts and the given actors. */
 export function makeDdm(faceCount: number, decorationCount: number,
-                        actors: { monsterId: number; position: [number, number, number]; yaw: number; aiState: number; animation: number; actionTime: number }[]): Uint8Array {
+                        actors: { npcId: number; monsterId: number; position: [number, number, number]; yaw: number; aiState: number; animation: number;
+                            actionTime: number; uniqueNameIndex: number }[]): Uint8Array {
     const parts: ArrayLike<number>[] = [new Uint8Array(40 + 2 * 88 * 11 + 4 * faceCount + 2 * decorationCount), u32(actors.length)];
     for (const a of actors) {
         const actor = new Uint8Array(0x344);
         const view = new DataView(actor.buffer);
+        view.setInt16(32, a.npcId, true);
         view.setUint16(96, a.monsterId, true);
         a.position.forEach((v, i) => view.setInt16(142 + 2 * i, v, true));
         view.setUint16(154, a.yaw, true);
         view.setInt16(176, a.aiState, true);
         view.setUint16(178, a.animation, true);
         view.setUint32(184, a.actionTime, true);
+        view.setInt32(0x334, a.uniqueNameIndex, true);
         parts.push(actor);
     }
     parts.push(new Uint8Array(64)); // The rest of the delta, which the reader doesn't get to.

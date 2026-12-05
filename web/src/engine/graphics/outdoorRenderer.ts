@@ -69,6 +69,8 @@ export interface Billboard {
     height: number;
     mirror: boolean;
     texture: WebGLTexture;
+    /** Status bar text when the billboard is pointed at. */
+    label?: string;
 }
 
 export type TextureLoader = (name: string) => Promise<RgbaImage | null>;
@@ -94,6 +96,8 @@ export class OutdoorRenderer {
     private _sky: { texture: WebGLTexture; width: number; height: number; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
     private _billboardBuffer: WebGLBuffer | null = null;
     private readonly _fallback: WebGLTexture;
+    private _viewProj: Float32Array | null = null;
+    private _lastCamera: Camera | null = null;
 
     /**
      * @param width                     Viewport width.
@@ -233,7 +237,9 @@ export class OutdoorRenderer {
         ];
         const aspect = this.canvas.width / this.canvas.height;
         const proj = perspective(2 * Math.atan(Math.tan(this._fovX / 2) / aspect), aspect, 16, 40000);
-        gl.uniformMatrix4fv(this._uViewProj, false, multiply(proj, lookDir([camera.x, camera.y, camera.z], dir)));
+        this._viewProj = multiply(proj, lookDir([camera.x, camera.y, camera.z], dir));
+        this._lastCamera = camera;
+        gl.uniformMatrix4fv(this._uViewProj, false, this._viewProj);
         gl.uniform3f(this._uFogColor, skyColor[0], skyColor[1], skyColor[2]);
         gl.uniform2f(this._uFog, 16000, 38000);
 
@@ -277,6 +283,49 @@ export class OutdoorRenderer {
     }
 
     /** Draws upright quads that turn around their vertical axis to face the camera. */
+    /**
+     * Finds the billboard under a point of the last rendered frame. Billboards are picked by their rectangles, terrain
+     * and models in front of them don't hide them.
+     *
+     * @param billboards                Billboards of the last frame.
+     * @param x                         Point x in canvas pixels.
+     * @param y                         Point y in canvas pixels.
+     * @param maxDepth                  Billboards further away than this along the view direction are not picked.
+     * @return                          The closest billboard under the point, or `null`.
+     */
+    pickBillboard(billboards: readonly Billboard[], x: number, y: number, maxDepth: number): Billboard | null {
+        const m = this._viewProj, camera = this._lastCamera;
+        if (!m || !camera)
+            return null;
+        const lx = -Math.sin(camera.yaw), ly = Math.cos(camera.yaw);
+        const w = this.canvas.width, h = this.canvas.height;
+        let best: Billboard | null = null;
+        let bestDepth = maxDepth;
+        for (const b of billboards) {
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, depth = 0, behind = false;
+            for (const [side, top] of [[1, 0], [-1, 0], [1, 1], [-1, 1]]) {
+                const px = b.x + lx * side * b.width / 2, py = b.y + ly * side * b.width / 2, pz = b.z + top * b.height;
+                const cw = m[3] * px + m[7] * py + m[11] * pz + m[15];
+                if (cw <= 0) {
+                    behind = true;
+                    break;
+                }
+                const sx = ((m[0] * px + m[4] * py + m[8] * pz + m[12]) / cw + 1) / 2 * w;
+                const sy = (1 - (m[1] * px + m[5] * py + m[9] * pz + m[13]) / cw) / 2 * h;
+                minX = Math.min(minX, sx);
+                maxX = Math.max(maxX, sx);
+                minY = Math.min(minY, sy);
+                maxY = Math.max(maxY, sy);
+                depth = Math.max(depth, cw);
+            }
+            if (!behind && depth < bestDepth && x >= minX && x <= maxX && y >= minY && y <= maxY) {
+                best = b;
+                bestDepth = depth;
+            }
+        }
+        return best;
+    }
+
     private drawBillboards(camera: Camera, billboards: Billboard[]): void {
         if (billboards.length === 0)
             return;

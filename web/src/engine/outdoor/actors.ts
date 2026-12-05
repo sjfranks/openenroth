@@ -1,6 +1,7 @@
 import { Billboard } from '../graphics/outdoorRenderer.js';
 import { SpriteCache } from '../graphics/spriteCache.js';
 import { ActorAnimation, MonsterList } from '../monsterList.js';
+import { MonsterStats } from '../monsterStats.js';
 import { octantImage, SPRITE_FRAME_CENTER, spriteOctant, SpriteFrameTable } from '../spriteFrameTable.js';
 import { BinaryReader } from '../../utility/binaryReader.js';
 import { OdmLocation } from './odm.js';
@@ -17,6 +18,7 @@ const AI_STATE_SUMMONED = 17;
 const AI_STATE_DISABLED = 19;
 
 export interface DeltaActor {
+    npcId: number;
     monsterId: number;
     position: [number, number, number];
     /** 2048 per turn. */
@@ -25,6 +27,8 @@ export interface DeltaActor {
     animation: ActorAnimation;
     /** In ticks. */
     actionTime: number;
+    /** Index into `placemon.txt`, or 0. */
+    uniqueNameIndex: number;
 }
 
 /**
@@ -43,7 +47,9 @@ export function parseDeltaActors(data: Uint8Array, location: OdmLocation, displa
     const result: DeltaActor[] = [];
     for (let i = 0; i < count; i++) {
         const actor = new BinaryReader(stream.bytes(ACTOR_SIZE), displayPath);
-        actor.skip(96);
+        actor.skip(32);
+        const npcId = actor.i16();
+        actor.skip(96 - actor.position);
         const monsterId = actor.u16();
         actor.skip(142 - actor.position);
         const position: [number, number, number] = [actor.i16(), actor.i16(), actor.i16()];
@@ -54,16 +60,38 @@ export function parseDeltaActors(data: Uint8Array, location: OdmLocation, displa
         const animation = actor.u16() as ActorAnimation;
         actor.skip(184 - actor.position);
         const actionTime = actor.u32();
-        result.push({ monsterId, position, yaw, aiState, animation, actionTime });
+        actor.skip(0x334 - actor.position);
+        const uniqueNameIndex = actor.i32();
+        result.push({ npcId, monsterId, position, yaw, aiState, animation, actionTime, uniqueNameIndex });
     }
     return result;
 }
 
+/**
+ * Port of `Actor::GetDisplayName`, except for NPCs, whose names live in the NPC data that isn't ported.
+ *
+ * @return                          Name for the status bar, or `undefined` for NPCs.
+ */
+function displayName(actor: DeltaActor, stats: MonsterStats): string | undefined {
+    if (actor.uniqueNameIndex)
+        return stats.uniqueName(actor.uniqueNameIndex);
+    if (actor.npcId)
+        return undefined;
+    return stats.name(actor.monsterId);
+}
+
 /** Actors of an outdoor map, the drawing part of `OutdoorLocation::PrepareActorsDrawList`. */
 export class Actors {
-    private readonly _actors: { actor: DeltaActor; spriteIds: number[]; radius: number; height: number }[];
+    private readonly _actors: { actor: DeltaActor; spriteIds: number[]; radius: number; height: number; label?: string }[];
 
-    constructor(actors: DeltaActor[], monsters: MonsterList, private readonly _frames: SpriteFrameTable,
+    /**
+     * @param actors                    Actors of the map.
+     * @param monsters                  Monster list, for the sprites and sizes.
+     * @param stats                     Monster names, `null` leaves actors without status bar names.
+     * @param frames                    Sprite frame table.
+     * @param sprites                   Sprite images.
+     */
+    constructor(actors: DeltaActor[], monsters: MonsterList, stats: MonsterStats | null, private readonly _frames: SpriteFrameTable,
                 private readonly _sprites: SpriteCache) {
         this._actors = actors
             .filter(actor => actor.aiState !== AI_STATE_REMOVED && actor.aiState !== AI_STATE_DISABLED)
@@ -74,6 +102,7 @@ export class Actors {
                     spriteIds: (monster?.spriteNames ?? []).map(name => _frames.spriteId(name)),
                     radius: monster?.radius ?? 0,
                     height: monster?.height ?? 0,
+                    label: stats ? displayName(actor, stats) : undefined,
                 };
             });
     }
@@ -95,7 +124,7 @@ export class Actors {
      */
     billboards(cameraX: number, cameraY: number, ticks: number, maxDistance: number): Billboard[] {
         const result: Billboard[] = [];
-        this._actors.forEach(({ actor, spriteIds }, i) => {
+        this._actors.forEach(({ actor, spriteIds, label }, i) => {
             const [x, y, z] = actor.position;
             if (Math.abs(x - cameraX) > maxDistance || Math.abs(y - cameraY) > maxDistance)
                 return;
@@ -111,7 +140,7 @@ export class Actors {
             const height = sprite.height * frame.scale;
             result.push({
                 x, y, z: frame.flags & SPRITE_FRAME_CENTER ? z - height / 2 : z,
-                width, height, mirror: image.mirror, texture: sprite.texture,
+                width, height, mirror: image.mirror, texture: sprite.texture, label,
             });
         });
         return result;

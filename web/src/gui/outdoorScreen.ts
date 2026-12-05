@@ -1,10 +1,11 @@
-import { OutdoorRenderer } from '../engine/graphics/outdoorRenderer.js';
+import { Billboard, OutdoorRenderer } from '../engine/graphics/outdoorRenderer.js';
 import { parseOdm } from '../engine/outdoor/odm.js';
 import { OutdoorTerrain } from '../engine/outdoor/outdoorTerrain.js';
 import { OutdoorCollisions } from '../engine/outdoor/collisions.js';
 import { Decorations } from '../engine/outdoor/decorations.js';
 import { Actors, parseDeltaActors } from '../engine/outdoor/actors.js';
 import { MonsterList } from '../engine/monsterList.js';
+import { MonsterStats } from '../engine/monsterStats.js';
 import { SpriteCache } from '../engine/graphics/spriteCache.js';
 import { DecorationTable } from '../engine/decorationTable.js';
 import { SpriteFrameTable, TICKS_PER_REALTIME_SECOND } from '../engine/spriteFrameTable.js';
@@ -23,6 +24,8 @@ import { TravelPanel } from './travelPanel.js';
 
 const SKY_COLOR: [number, number, number] = [0.55, 0.7, 0.9];
 const ODM_FOV_X = 75 * Math.PI / 180;
+/** `MouseInfoDepthOutdoor`, how far pointing at things shows their names. */
+const MOUSE_INFO_DEPTH_OUTDOOR = 12800;
 
 /** Party start position, yaw in units of 2048 per turn, or a start point decoration of the map. */
 export type PartyStart = { x: number; y: number; yaw: number } | MapStartPoint;
@@ -87,7 +90,9 @@ export class OutdoorScreen implements Screen {
             const deltaName = mapName.replace(/\.odm$/i, '.ddm');
             if (resources.events.exists('dmonlist.bin') && resources.games?.exists(deltaName)) {
                 const monsters = MonsterList.parse(await resources.eventsData('dmonlist.bin'));
-                actors = new Actors(parseDeltaActors(await resources.gamesData(deltaName), location, deltaName), monsters, frames, sprites);
+                const stats = resources.events.exists('monsters.txt') ? MonsterStats.parse(await resources.eventsText('monsters.txt'),
+                    resources.events.exists('placemon.txt') ? await resources.eventsText('placemon.txt') : null) : null;
+                actors = new Actors(parseDeltaActors(await resources.gamesData(deltaName), location, deltaName), monsters, stats, frames, sprites);
             }
         }
         const cylinders = (decorations?.placed ?? []).filter(p => p.blocks).map(p => ({
@@ -128,7 +133,8 @@ export class OutdoorScreen implements Screen {
         const yaw = Math.round(p.yaw / (2 * Math.PI) * 2048) & 2047;
         if (this._frame) {
             renderer.ctx.drawImage(this._gl.canvas, VIEWPORT.x, VIEWPORT.y);
-            this._frame.draw(renderer, p.x, p.y, yaw, this._travel?.hint(mouse.x, mouse.y) ?? '');
+            const status = this._travel ? this._travel.hint(mouse.x, mouse.y) : this.pointedObjectStatus(billboards, mouse);
+            this._frame.draw(renderer, p.x, p.y, yaw, status);
             this._travel?.draw(renderer);
         } else {
             renderer.clear();
@@ -140,6 +146,15 @@ export class OutdoorScreen implements Screen {
             renderer.fillRect(0, 0, this._font.lineWidth(text) + 8, this._font.height + 4, 'rgba(0,0,0,0.5)');
             this._font.draw(renderer, text, 4, 2, [255, 255, 255]);
         }
+    }
+
+    /** Port of the billboard part of `GameUI_WritePointedObjectStatusString`. */
+    private pointedObjectStatus(billboards: readonly Billboard[], mouse: { x: number; y: number }): string {
+        if (mouse.x > 639 * 0.73125 || mouse.y > 479 * 0.73125)
+            return '';
+        if (mouse.x < VIEWPORT.x || mouse.x >= VIEWPORT.x + VIEWPORT.w || mouse.y < VIEWPORT.y || mouse.y >= VIEWPORT.y + VIEWPORT.h)
+            return '';
+        return this._gl.pickBillboard(billboards, mouse.x - VIEWPORT.x, mouse.y - VIEWPORT.y, MOUSE_INFO_DEPTH_OUTDOOR)?.label ?? '';
     }
 
     /** Port of the bounds check in `ODM_UpdateUserInputAndOther`. */
