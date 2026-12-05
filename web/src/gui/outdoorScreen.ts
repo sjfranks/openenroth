@@ -1,6 +1,7 @@
 import { OutdoorRenderer } from '../engine/graphics/outdoorRenderer.js';
 import { parseOdm } from '../engine/outdoor/odm.js';
 import { OutdoorTerrain } from '../engine/outdoor/outdoorTerrain.js';
+import { OutdoorCollisions } from '../engine/outdoor/collisions.js';
 import { Party, PARTY_EYE_LEVEL } from '../engine/party.js';
 import { Renderer, TextRenderer } from '../engine/renderer.js';
 import { ResourceManager } from '../engine/resourceManager.js';
@@ -19,7 +20,7 @@ export class OutdoorScreen implements Screen {
     private constructor(
         readonly mapName: string,
         private readonly _gl: OutdoorRenderer,
-        private readonly _terrain: OutdoorTerrain,
+        private readonly _world: OutdoorCollisions,
         private readonly _party: Party,
         private readonly _font: TextRenderer | null,
         private readonly _onEscape: () => void,
@@ -30,18 +31,18 @@ export class OutdoorScreen implements Screen {
         const location = parseOdm(data, tiles, mapName);
         const gl = new OutdoorRenderer(640, 480);
         await gl.load(location, tiles, async name => resources.bitmaps.exists(name) ? resources.bitmap(name) : null);
-        const terrain = new OutdoorTerrain(location.heightMap);
+        const world = new OutdoorCollisions(location, new OutdoorTerrain(location.heightMap));
         const party = new Party();
-        party.z = terrain.heightByPos(0, 0);
+        party.placeAt(0, 0, world);
         const font = resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
-        return new OutdoorScreen(mapName, gl, terrain, party, font, onEscape);
+        return new OutdoorScreen(mapName, gl, world, party, font, onEscape);
     }
 
     update(renderer: Renderer): void {
         const now = performance.now();
         const dt = Math.min(0.1, (now - this._lastTime) / 1000);
         this._lastTime = now;
-        this._party.update(this._held, dt, this._terrain);
+        this._party.update(this._held, dt, this._world);
 
         const p = this._party;
         this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR);

@@ -5,12 +5,27 @@ import { TileTable } from '../tileTable.js';
 export const FACE_IS_PORTAL = 0x00000001;
 export const FACE_IS_FLUID = 0x00000010;
 export const FACE_IS_INVISIBLE = 0x00002000;
+export const FACE_ETHEREAL = 0x20000000;
+
+/** `PolygonType` from `Engine/Graphics/FaceEnums.h`. */
+export enum PolygonType {
+    INVALID = 0,
+    VERTICAL_WALL = 1,
+    UNK = 2,
+    FLOOR = 3,
+    IN_BETWEEN_FLOOR_AND_WALL = 4,
+    CEILING = 5,
+    IN_BETWEEN_CEILING_AND_WALL = 6,
+}
 
 const MODEL_DATA_SIZE = 188;
 const FACE_SIZE = 308;
 
 export interface OdmFace {
     normal: [number, number, number];
+    /** Plane equation is `dot(normal, x) + dist = 0`. */
+    dist: number;
+    polygonType: PolygonType;
     attributes: number;
     vertexIds: number[];
     textureUs: number[];
@@ -57,7 +72,8 @@ export function mapToGlobalTileId(baseIds: readonly number[], localTileId: numbe
 
 function readFace(stream: BinaryReader): Omit<OdmFace, 'texture'> {
     const normal: [number, number, number] = [stream.i32() / 65536, stream.i32() / 65536, stream.i32() / 65536];
-    stream.skip(4 + 12); // Plane distance and zCalc.
+    const dist = stream.i32() / 65536;
+    stream.skip(12); // zCalc, recalculated from the plane.
     const attributes = stream.u32();
     const read20 = (): number[] => Array.from({ length: 20 }, () => stream.i16());
     const vertexIds = read20();
@@ -71,9 +87,10 @@ function readFace(stream: BinaryReader): Omit<OdmFace, 'texture'> {
     const eventId = stream.i16();
     stream.skip(2 + 2 + 4);
     const numVertices = stream.u8();
-    stream.skip(5);
+    const polygonType = stream.u8() as PolygonType;
+    stream.skip(4);
     return {
-        normal, attributes, eventId, textureDeltaU, textureDeltaV,
+        normal, dist, polygonType, attributes, eventId, textureDeltaU, textureDeltaV,
         vertexIds: vertexIds.slice(0, numVertices),
         textureUs: textureUs.slice(0, numVertices),
         textureVs: textureVs.slice(0, numVertices),
