@@ -93,6 +93,7 @@ export class OutdoorScreen implements Screen {
         const cylinders = (decorations?.placed ?? []).filter(p => p.blocks).map(p => ({
             x: p.decoration.position[0], y: p.decoration.position[1], z: p.decoration.position[2], radius: p.radius, height: p.height,
         }));
+        cylinders.push(...actors?.cylinders() ?? []);
         const world = new OutdoorCollisions(location, new OutdoorTerrain(location.heightMap), cylinders);
         const start = typeof options.start === 'string' ? startPointPlacement(location.decorations, options.start) : options.start;
         const party = new Party();

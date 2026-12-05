@@ -20,8 +20,9 @@ files of the player's own copy of Might and Magic VII. Nothing from the game shi
 * Travel at map edges: `getTravelDestination`, the travel panel and the arrival start points. Map names come from
   `mapstats.txt` and the panel's text from `global.txt`. Travel time is not spent yet, as there is no party.
 
-Party creation, the party portraits, save loading, indoor maps, actor AI and combat, monster spawn points, lighting, seasonal tile changes and the rest of the
-engine are not ported yet. The asset viewer, behind the Assets button, shows any image entry of the picked LODs.
+Party creation, the party portraits, save loading, indoor maps, actor AI and combat, monster spawn points,
+lighting, seasonal tile changes and the rest of the engine are not ported yet. The asset viewer, behind the Assets
+button, shows any image entry of the picked LODs.
 
 ## Touch controls
 

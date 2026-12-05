@@ -9,8 +9,11 @@ const LOCATION_HEADER_SIZE = 40;
 const REVEALED_CELLS_SIZE = 88 * 11;
 const ACTOR_SIZE = 0x344;
 
-/** `AIState` values that take an actor out of the level. */
+/** `AIState` values used here. */
+const AI_STATE_DYING = 4;
+const AI_STATE_DEAD = 5;
 const AI_STATE_REMOVED = 11;
+const AI_STATE_SUMMONED = 17;
 const AI_STATE_DISABLED = 19;
 
 export interface DeltaActor {
@@ -58,13 +61,29 @@ export function parseDeltaActors(data: Uint8Array, location: OdmLocation, displa
 
 /** Actors of an outdoor map, the drawing part of `OutdoorLocation::PrepareActorsDrawList`. */
 export class Actors {
-    private readonly _actors: { actor: DeltaActor; spriteIds: number[] }[];
+    private readonly _actors: { actor: DeltaActor; spriteIds: number[]; radius: number; height: number }[];
 
     constructor(actors: DeltaActor[], monsters: MonsterList, private readonly _frames: SpriteFrameTable,
                 private readonly _sprites: SpriteCache) {
         this._actors = actors
             .filter(actor => actor.aiState !== AI_STATE_REMOVED && actor.aiState !== AI_STATE_DISABLED)
-            .map(actor => ({ actor, spriteIds: (monsters.monster(actor.monsterId)?.spriteNames ?? []).map(name => _frames.spriteId(name)) }));
+            .map(actor => {
+                const monster = monsters.monster(actor.monsterId);
+                return {
+                    actor,
+                    spriteIds: (monster?.spriteNames ?? []).map(name => _frames.spriteId(name)),
+                    radius: monster?.radius ?? 0,
+                    height: monster?.height ?? 0,
+                };
+            });
+    }
+
+    /** @return                         Actors that block the party, as `CollideWithActor` sees them. */
+    cylinders(): { x: number; y: number; z: number; radius: number; height: number }[] {
+        const passable = [AI_STATE_DYING, AI_STATE_DEAD, AI_STATE_SUMMONED];
+        return this._actors
+            .filter(({ actor, radius }) => !passable.includes(actor.aiState) && radius > 0)
+            .map(({ actor, radius, height }) => ({ x: actor.position[0], y: actor.position[1], z: actor.position[2], radius, height }));
     }
 
     /**

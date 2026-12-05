@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { ActorAnimation, MonsterList } from '../src/engine/monsterList.js';
-import { parseDeltaActors } from '../src/engine/outdoor/actors.js';
+import { Actors, parseDeltaActors } from '../src/engine/outdoor/actors.js';
+import { SpriteCache } from '../src/engine/graphics/spriteCache.js';
 import { parseOdm } from '../src/engine/outdoor/odm.js';
 import { SpriteFrameTable } from '../src/engine/spriteFrameTable.js';
 import { TileTable } from '../src/engine/tileTable.js';
@@ -39,4 +40,12 @@ test('Delta actors are read past the face attributes and decoration flags', () =
         { monsterId: 2, position: [10, -20, 0] as [number, number, number], yaw: 0, aiState: 11, animation: ActorAnimation.WALKING, actionTime: 0 },
     ];
     assert.deepEqual(parseDeltaActors(makeDdm(4, 1, actors), location), actors);
+});
+
+test('Living actors block the party, dead ones do not', () => {
+    const monsters = MonsterList.parse(makeMonsterList([{ height: 150, radius: 40, name: 'Goblin A', sprites: [] }]));
+    const frames = SpriteFrameTable.parse(makeSpriteFrames([]));
+    const actor = (aiState: number) => ({ monsterId: 1, position: [aiState, 0, 0] as [number, number, number], yaw: 0, aiState, animation: ActorAnimation.STANDING, actionTime: 0 });
+    const actors = new Actors([actor(0), actor(5), actor(6), actor(11)], monsters, frames, new SpriteCache(async () => null, () => ({})));
+    assert.deepEqual(actors.cylinders(), [{ x: 0, y: 0, z: 0, radius: 40, height: 150 }, { x: 6, y: 0, z: 0, radius: 40, height: 150 }]);
 });
