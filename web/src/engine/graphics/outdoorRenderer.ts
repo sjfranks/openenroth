@@ -86,6 +86,7 @@ export class OutdoorRenderer {
     private readonly _uFog: WebGLUniformLocation;
     private _batches: Batch[] = [];
     private _billboardVao: WebGLVertexArrayObject | null = null;
+    private _sky: { texture: WebGLTexture; width: number; height: number; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
     private _billboardBuffer: WebGLBuffer | null = null;
     private readonly _fallback: WebGLTexture;
 
@@ -188,7 +189,19 @@ export class OutdoorRenderer {
         return texture;
     }
 
-    render(camera: Camera, skyColor: [number, number, number], billboards: Billboard[] = []): void {
+    /** Sets the sky texture, a bitmap that tiles over a plane above the camera like in `OpenGLRenderer::DrawOutdoorSky`. */
+    setSky(image: RgbaImage): void {
+        const gl = this._gl;
+        const vao = gl.createVertexArray()!;
+        gl.bindVertexArray(vao);
+        const buffer = gl.createBuffer()!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        this.bindAttributes();
+        gl.bindVertexArray(null);
+        this._sky = { texture: this.upload(image), width: image.width, height: image.height, vao, buffer };
+    }
+
+    render(camera: Camera, skyColor: [number, number, number], billboards: Billboard[] = [], timeMs = 0): void {
         const gl = this._gl;
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
         gl.clearColor(skyColor[0], skyColor[1], skyColor[2], 1);
@@ -206,6 +219,9 @@ export class OutdoorRenderer {
         gl.uniform3f(this._uFogColor, skyColor[0], skyColor[1], skyColor[2]);
         gl.uniform2f(this._uFog, 16000, 38000);
 
+        if (this._sky)
+            this.drawSky(camera, timeMs);
+
         for (const batch of this._batches) {
             gl.bindTexture(gl.TEXTURE_2D, batch.texture);
             gl.bindVertexArray(batch.vao);
@@ -213,6 +229,31 @@ export class OutdoorRenderer {
         }
         this.drawBillboards(camera, billboards);
         gl.bindVertexArray(null);
+    }
+
+    /**
+     * Draws the sky as a large plane above the camera, scrolling with time. Distant parts of the plane fade into the
+     * fog color, which hides the plane's edge at the horizon.
+     */
+    private drawSky(camera: Camera, timeMs: number): void {
+        const gl = this._gl;
+        const sky = this._sky!;
+        const size = 40000, height = 3000;
+        const z = camera.z + height;
+        const scroll = timeMs / 16;
+        const quad: number[] = [];
+        const v = (dx: number, dy: number): number[] => {
+            const x = camera.x + dx, y = camera.y + dy;
+            return [x, y, z, (x / 16 + scroll) / sky.width, (y / 16 + scroll) / sky.height, 1];
+        };
+        quad.push(...v(-size, -size), ...v(size, -size), ...v(size, size), ...v(-size, -size), ...v(size, size), ...v(-size, size));
+        gl.depthMask(false);
+        gl.bindVertexArray(sky.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sky.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(quad), gl.DYNAMIC_DRAW);
+        gl.bindTexture(gl.TEXTURE_2D, sky.texture);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.depthMask(true);
     }
 
     /** Draws upright quads that turn around their vertical axis to face the camera. */

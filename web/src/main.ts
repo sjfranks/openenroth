@@ -5,7 +5,7 @@ import { AssetBrowser } from './gui/assetBrowser.js';
 import { ImageScreen } from './gui/imageScreen.js';
 import { CreditsScreen } from './gui/creditsScreen.js';
 import { MainMenu } from './gui/mainMenu.js';
-import { OutdoorScreen } from './gui/outdoorScreen.js';
+import { NEW_GAME_START, OutdoorScreen, PartyStart } from './gui/outdoorScreen.js';
 import { TileTable } from './engine/tileTable.js';
 import { SoundId, SoundList } from './engine/soundList.js';
 import { SndReader } from './library/snd/sndReader.js';
@@ -128,10 +128,10 @@ async function start(files: FileList | null): Promise<void> {
         const mapSelect = document.getElementById('map-select') as HTMLSelectElement;
         mapSelect.replaceChildren(...maps.map(m => new Option(m, m)));
         let outdoor: OutdoorScreen | null = null;
-        const enterMap = async (name: string): Promise<void> => {
+        const enterMap = async (name: string, start: PartyStart | null = null): Promise<void> => {
             menu.status = `Loading ${name}…`;
             try {
-                const next = await OutdoorScreen.create(resources, tiles, name, () => {
+                const next = await OutdoorScreen.create(resources, tiles, name, start, () => {
                     screen = menu;
                     menu.status = '';
                 });
@@ -148,7 +148,7 @@ async function start(files: FileList | null): Promise<void> {
         mapSelect.classList.toggle('hidden', maps.length === 0);
 
         const menu: MainMenu = await MainMenu.create(resources, {
-            newGame: maps.length === 0 ? notPorted('games.lod is missing, so the outdoor maps') : clicked(() => void enterMap(maps.includes('out01.odm') ? 'out01.odm' : maps[0])),
+            newGame: maps.length === 0 ? notPorted('games.lod is missing, so the outdoor maps') : clicked(() => void (maps.includes('out01.odm') ? enterMap('out01.odm', NEW_GAME_START) : enterMap(maps[0]))),
             loadGame: notPorted('Loading games'),
             credits: clicked(() => {
                 CreditsScreen.create(resources, () => {

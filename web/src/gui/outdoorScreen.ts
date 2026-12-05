@@ -15,6 +15,16 @@ import { Screen } from './screen.js';
 
 const SKY_COLOR: [number, number, number] = [0.55, 0.7, 0.9];
 
+/** Party start position, yaw in units of 2048 per turn. */
+export interface PartyStart {
+    x: number;
+    y: number;
+    yaw: number;
+}
+
+/** Where `saveNewGame` puts the party on Emerald Island. */
+export const NEW_GAME_START: PartyStart = { x: 12552, y: 800, yaw: 512 };
+
 /** First-person view of an outdoor map, with the party walking on the terrain. */
 export class OutdoorScreen implements Screen {
     private readonly _held = new Set<InputAction>();
@@ -30,7 +40,15 @@ export class OutdoorScreen implements Screen {
         private readonly _onEscape: () => void,
     ) {}
 
-    static async create(resources: ResourceManager, tiles: TileTable, mapName: string, onEscape: () => void): Promise<OutdoorScreen> {
+    /**
+     * @param resources                 Game data.
+     * @param tiles                     Tile table.
+     * @param mapName                   Name of the `.odm` in games.lod.
+     * @param start                     Where the party starts, the center of the map if omitted.
+     * @param onEscape                  Called when the player presses escape.
+     */
+    static async create(resources: ResourceManager, tiles: TileTable, mapName: string, start: PartyStart | null,
+                        onEscape: () => void): Promise<OutdoorScreen> {
         const data = await resources.gamesData(mapName);
         const location = parseOdm(data, tiles, mapName);
         const gl = new OutdoorRenderer(640, 480);
@@ -48,7 +66,12 @@ export class OutdoorScreen implements Screen {
         }));
         const world = new OutdoorCollisions(location, new OutdoorTerrain(location.heightMap), cylinders);
         const party = new Party();
-        party.placeAt(0, 0, world);
+        party.placeAt(start?.x ?? 0, start?.y ?? 0, world);
+        if (start)
+            party.yaw = start.yaw / 2048 * 2 * Math.PI;
+        const skyName = location.skyTexture || 'plansky3';
+        if (resources.bitmaps.exists(skyName))
+            gl.setSky(await resources.bitmap(skyName));
         const font = resources.icons.exists('lucida.fnt') ? new TextRenderer(await resources.font('lucida.fnt')) : null;
         return new OutdoorScreen(mapName, gl, world, party, font, decorations, onEscape);
     }
@@ -61,7 +84,7 @@ export class OutdoorScreen implements Screen {
 
         const p = this._party;
         const billboards = this._decorations?.billboards(p.x, p.y, now / 1000 * TICKS_PER_REALTIME_SECOND, 16000) ?? [];
-        this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR, billboards);
+        this._gl.render({ x: p.x, y: p.y, z: p.z + PARTY_EYE_LEVEL, yaw: p.yaw, pitch: p.pitch * Math.PI / 180 }, SKY_COLOR, billboards, now);
         renderer.ctx.drawImage(this._gl.canvas, 0, 0, 640, 480);
 
         if (this._font) {
